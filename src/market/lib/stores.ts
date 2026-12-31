@@ -9,12 +9,14 @@ export interface Store {
   kind: 'conduct' | 'binder';
   /** Where the store itself shows what it pays. */
   buylist: string;
+  /** The store's terms don't allow reading its pages without written permission: link to it and fetch nothing. */
+  link_only?: true;
   /** Has public buy prices. Without this the store wants a login first, and we don't go around that. */
   pays?: { grades: Record<Cond, number>; /** store credit, as a multiple of cash */ credit: number };
 }
-/** To add a store that runs on BinderPOS, copy one of the first two lines and change the names and addresses. */
+/** To add a store that runs on BinderPOS, read its terms of service first, then copy the House of Cards line and change the names and addresses. Use link_only if the terms rule out scraping. */
 export const STORES: Store[] = [
-  { id: 'bastion', name: 'Bastion Games', where: 'Chilliwack', host: 'shop.bastiongames.ca', kind: 'binder', buylist: 'https://shop.bastiongames.ca/#buylist' },
+  { id: 'bastion', name: 'Bastion Games', where: 'Chilliwack', host: 'shop.bastiongames.ca', kind: 'binder', link_only: true, buylist: 'https://shop.bastiongames.ca/#buylist' },
   { id: 'house', name: 'House of Cards', where: 'Abbotsford and Cloverdale', host: 'houseofcards.ca', kind: 'binder', buylist: 'https://houseofcards.ca/pages/sell-us-your-cards-for-cash-or-credit' },
   // Grades and credit are from the store's BuyList policies page.
   { id: 'stronghold', name: 'Magic Stronghold', where: 'Vancouver', host: 'www.magicstronghold.com', kind: 'conduct', buylist: 'https://www.magicstronghold.com/store/pages/BuyList%20-%20Store%20Policies', pays: { grades: { NM: 1, LP: 0.8, MP: 0.6, HP: 0.4, DMG: 0.1 }, credit: 1.25 } },
@@ -64,6 +66,7 @@ export function fromBinder(p: any, name: string, s: Store): StoreCard[] {
 
 /** Which web pages to read for one card. It hands back an address and gets the answer, so it runs the same in Apps Script and Deno. */
 export function* askStore(s: Store, name: string, set_name = ''): Generator<string, StoreCard[], any> {
+  if (s.link_only) return [];
   const q = encodeURIComponent, front = name.split(' // ')[0];
   if (s.kind === 'conduct') { const j = yield `https://api.conductcommerce.com/v1/getProductListings?host=${s.host}&productTypeID=1&search=${q(front)}`; if (!j?.success) throw new Error('refused'); return fromConduct(j.result?.listings, name, s); }
   const seen = new Map<string, any>(), look = function* (t: string): Generator<string, void, any> {

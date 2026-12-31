@@ -93,7 +93,7 @@ describe('shopping a list', () => {
 });
 
 describe('local stores', () => {
-  const [bastion, , hold] = STORES, tithe = { card_id: '7af082fa-86a3-4f7b-966d-2be1f1d0c0bc', set: 'rna', cn: '22', set_name: 'Ravnica Allegiance', finish: 'normal' as const };
+  const [bastion, house, hold] = STORES, tithe = { card_id: '7af082fa-86a3-4f7b-966d-2be1f1d0c0bc', set: 'rna', cn: '22', set_name: 'Ravnica Allegiance', finish: 'normal' as const };
   const x = (o: object) => ({ inventoryID: 59899, categoryName: 'Ravnica Allegiance', inventoryName: 'Smothering Tithe', image: 'magic_singles/rna/7af082fa-86a3-4f7b-966d-2be1f1d0c0bc_1584830010.jpg', productTypeID: 1, buyPrice: 65, isBulk: 0, buyCPM: 0, filterFields: { Finish: 'Regular', Language: 'English' }, variants: [{ price: 85.5, quantity: 0, name: 'NM/Mint' }, { price: 59.85, quantity: 2, name: 'Sleeve Playable' }], ...o });
   const feed = [x({}), x({ inventoryID: 59900, inventoryName: 'Smothering Tithe - Foil', buyPrice: 60, filterFields: { Finish: 'Foil', Language: 'English' } }), x({ inventoryName: 'Smothering Tithe - Foil Etched', image: 'own.jpg', filterFields: { Finish: 'Foil' }, buyPrice: 0.05, isBulk: 1 }), x({ inventoryName: 'Smothering Tithe Playmat', productTypeID: 9 }), x({ categoryName: 'Graded Cards' })];
   const page = (o: object = {}) => ({ title: 'Smothering Tithe (0057) (Extended Art) [Commander Masters]', handle: 'smothering-tithe-commander-masters', variants: [{ title: 'Near Mint', sku: 'CMM-57-EN-NF-1', available: true, price: 9950 }, { title: 'Damaged', sku: 'CMM-57-EN-NF-5', available: false, price: 3980 }, { title: 'Near Mint Foil', sku: 'CMM-57-EN-FO-1', available: false, price: 10190 }], ...o });
@@ -103,13 +103,14 @@ describe('local stores', () => {
     expect(samePrinting(l, tithe)!.buy).toBe(65); expect(samePrinting(l, { ...tithe, finish: 'foil' })!.buy).toBe(60); expect(samePrinting(l, { ...tithe, card_id: 'other', set: 'cmm' })).toBe(null); expect(offer(hold, 65, 'LP')).toBe(52); expect(offer(hold, 65, 'DMG')).toBe(6.5);
   });
   it('reads a BinderPOS product page', () => {
-    const l = fromBinder(page(), 'Smothering Tithe', bastion); expect(l).toHaveLength(2); expect(l[0]).toMatchObject({ finish: 'normal', note: 'Extended Art', set: 'cmm', cn: '57', shelf: [['NM', 99.5]] }); expect(l[1].shelf).toEqual([]);
-    expect(samePrinting(l, { ...tithe, set: 'cmm', cn: '57' })!.shelf).toHaveLength(1); expect(fromBinder(page({ title: 'Smothering [X]' }), 'Smothering Tithe', bastion)).toEqual([]);
+    const l = fromBinder(page(), 'Smothering Tithe', house); expect(l).toHaveLength(2); expect(l[0]).toMatchObject({ finish: 'normal', note: 'Extended Art', set: 'cmm', cn: '57', shelf: [['NM', 99.5]] }); expect(l[1].shelf).toEqual([]);
+    expect(samePrinting(l, { ...tithe, set: 'cmm', cn: '57' })!.shelf).toHaveLength(1); expect(fromBinder(page({ title: 'Smothering [X]' }), 'Smothering Tithe', house)).toEqual([]);
   });
   it('asks for few pages, the wanted set first', () => {
-    const p = (set: string, available = true, name = 'Sol Ring') => ({ title: `${name} [${set}]`, handle: set, type: 'MTG Single', available }), asked: string[] = [], run = askStore(bastion, 'Sol Ring', 'Commander Masters'); let r = run.next();
+    const p = (set: string, available = true, name = 'Sol Ring') => ({ title: `${name} [${set}]`, handle: set, type: 'MTG Single', available }), asked: string[] = [], run = askStore(house, 'Sol Ring', 'Commander Masters'); let r = run.next();
     while (!r.done) { const u = decodeURIComponent(r.value); asked.push(u); r = run.next(u.includes('suggest') ? { resources: { results: { products: u.includes('Masters') ? [p('Commander Masters'), p('Commander Masters', true, 'Wrath of God')] : [p('a'), p('b', false), p('c')] } } } : { title: `Sol Ring [${/products\/(.*)\.js/.exec(u)![1]}]`, handle: 'h', variants: [{ title: 'Near Mint', available: true, price: 200 }] }); }
     expect(asked.map((u) => u.replace(/.*(q=|products\/)/, ''))).toEqual(['Sol Ring', 'Sol Ring Commander Masters', 'Commander Masters.js', 'a.js', 'c.js']); expect(r.value.map((c) => c.set_name)).toEqual(['Commander Masters', 'a', 'c']);
   });
+  it('fetches nothing from a link-only store', () => expect(askStore(bastion, 'Sol Ring', 'Commander Masters').next()).toEqual({ done: true, value: [] }));
   it('every login-only store says so', () => expect(STORES.filter((s) => !s.pays).map((s) => s.id)).toEqual(['bastion', 'house']));
 });

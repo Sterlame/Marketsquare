@@ -94,7 +94,7 @@ var Market = (() => {
 
   // src/market/lib/stores.ts
   var STORES = [
-    { id: "bastion", name: "Bastion Games", where: "Chilliwack", host: "shop.bastiongames.ca", kind: "binder", buylist: "https://shop.bastiongames.ca/#buylist" },
+    { id: "bastion", name: "Bastion Games", where: "Chilliwack", host: "shop.bastiongames.ca", kind: "binder", link_only: true, buylist: "https://shop.bastiongames.ca/#buylist" },
     { id: "house", name: "House of Cards", where: "Abbotsford and Cloverdale", host: "houseofcards.ca", kind: "binder", buylist: "https://houseofcards.ca/pages/sell-us-your-cards-for-cash-or-credit" },
     // Grades and credit are from the store's BuyList policies page.
     { id: "stronghold", name: "Magic Stronghold", where: "Vancouver", host: "www.magicstronghold.com", kind: "conduct", buylist: "https://www.magicstronghold.com/store/pages/BuyList%20-%20Store%20Policies", pays: { grades: { NM: 1, LP: 0.8, MP: 0.6, HP: 0.4, DMG: 0.1 }, credit: 1.25 } }
@@ -146,6 +146,7 @@ var Market = (() => {
   }
   function* askStore(s, name, set_name = "") {
     var _a;
+    if (s.link_only) return [];
     const q = encodeURIComponent, front2 = name.split(" // ")[0];
     if (s.kind === "conduct") {
       const j = yield `https://api.conductcommerce.com/v1/getProductListings?host=${s.host}&productTypeID=1&search=${q(front2)}`;

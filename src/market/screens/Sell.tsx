@@ -28,13 +28,13 @@ export function Sell() {
   const ready = !!user && picked && (!id || !!card);
   useEffect(() => {
     if (!ready) return;
-    for (const s of STORES) { const k = key(s); if (!on.includes(s.id) || seen.has(k) || (look[k] && !look[k].err)) continue; setLook((v) => ({ ...v, [k]: {} })); api.storeCards(s.id, name, set).then((l) => { seen.set(k, l); setLook((v) => ({ ...v, [k]: { l } })); }).catch((e) => setLook((v) => ({ ...v, [k]: { err: errText(e) } }))); }
+    for (const s of STORES) { const k = key(s); if (s.link_only || !on.includes(s.id) || seen.has(k) || (look[k] && !look[k].err)) continue; setLook((v) => ({ ...v, [k]: {} })); api.storeCards(s.id, name, set).then((l) => { seen.set(k, l); setLook((v) => ({ ...v, [k]: { l } })); }).catch((e) => setLook((v) => ({ ...v, [k]: { err: errText(e) } }))); }
   }, [ready, name, set, on.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const quote = useLoad(async () => (card ? { id: card.i + finish, ...(await api.quote(card, finish)) } : null), [api, card?.i, finish]), q = quote.data, face = card && q?.id === card.i + finish ? conditionValue(q.nm, q.pl, q.usd, q.rate, cond) : null;
   const after = useLoad(async () => (user && picked ? (await api.board()).filter((w) => !w.mine && normName(w.name) === normName(name)) : []), [api, user?.id, picked, name]);
   const nkey = (s: Store) => [s.id, id || normName(name), finish, cond].join('|');
   const rows = useMemo(() => STORES.filter((s) => on.includes(s.id)).map((s) => {
-    const k = key(s), a: Look = seen.has(k) ? { l: seen.get(k) } : look[k] || {}, one = card && a.l ? samePrinting(a.l, { card_id: card.i, set: card.s, cn: card.cn, set_name: card.sn, finish }) : null, n = mine[nkey(s)];
+    const k = key(s), a: Look = s.link_only ? { l: [] } : seen.has(k) ? { l: seen.get(k) } : look[k] || {}, one = card && a.l ? samePrinting(a.l, { card_id: card.i, set: card.s, cn: card.cn, set_name: card.sn, finish }) : null, n = mine[nkey(s)];
     return { s, a, one, n, pays: s.pays ? (one?.buy ? offer(s, one.buy, cond) : null) : n?.v ?? null };
   }), [on, look, card, finish, cond, mine, name]); // eslint-disable-line react-hooks/exhaustive-deps
   const done = rows.every((r) => r.a.l || r.a.err), offers = rows.filter((r) => r.pays != null).sort((a, b) => b.pays! - a.pays!), best = offers.length > 1 && offers[0].pays! > offers[1].pays! ? offers[0].s.id : null;
@@ -56,7 +56,7 @@ export function Sell() {
       {a.err ? <p className="gg-bad">{a.err}</p> : a.l && <div>
         {s.pays ? card ? r.pays == null && <p>{one?.bulk ? 'They only buy this one at their bulk rate.' : one ? "They aren't buying this one right now." : "They don't list this printing."}</p> : !list.length && <p>They aren't buying this card right now.</p> : r.pays == null && <p>They only show buy prices to people logged in on their site, and that login can't carry over to here. Look it up there, then note the price when you come back.</p>}
         {r.pays != null && face && face.value > 0 && <p className="gg-dim gg-num">{Math.round((r.pays / face.value) * 100)}% of Face to Face value</p>}
-        <p className="gg-dim gg-small gg-num" style={{ marginTop: 4 }}>{shelf(r)}</p></div>}
+        {!s.link_only && <p className="gg-dim gg-small gg-num" style={{ marginTop: 4 }}>{shelf(r)}</p>}</div>}
       {list.length > 0 && <details><summary>By printing, near mint</summary>{list.map((x, i) => <button key={i} className="gg-item pick" style={{ gridTemplateColumns: '1fr auto' }} onClick={() => { if (x.card_id && prints.some((c) => c.i === x.card_id)) { setId(x.card_id); setFinish(x.finish); } }}><span><b>{x.set_name}</b><br /><span className="gg-dim gg-small">{[x.note, FIN[x.finish]].filter(Boolean).join(', ') || 'Regular'}</span></span><b className="gg-num">{money(x.buy!)}</b></button>)}</details>}
       <div className="gg-row">{!s.pays && <button className="gg-btn sm" onClick={() => setWrite(s)}>{r.n ? 'Change the price I noted' : 'Note their price'}</button>}<a className="gg-btn sm" href={s.pays ? one?.url || `https://${s.host}/store/search/${encodeURIComponent(name)}` : s.buylist} target="_blank" rel="noopener noreferrer" onClick={() => { if (!s.pays) trip.current = s; }}>{s.pays ? 'See it there' : 'Open their buylist'}<ExternalLink size={15} aria-hidden="true" /></a>{!s.pays && one && <a className="gg-btn sm quiet" href={one.url} target="_blank" rel="noopener noreferrer">See the card</a>}</div>
     </div></section>; };

@@ -13,7 +13,7 @@ insert into market_prices(card_id, finish, nm, pl) values ('10000000-0000-0000-0
 insert into market_cards(id, data, usd, usd_foil) values ('10000000-0000-0000-0000-000000000002', '{"n":"Opt"}', 1, 10);
 
 set role authenticated;
-set request.uid = :'A'; select market_save_profile('Sterling'); select market_save_stall('Stall One', 'stall-one', '', 'Chilliwack', '{"shape":"cape","pattern":"halves","a":"#b3451a","b":"#8f3410","ink":"#ffffff","icon":"flame"}', 80, false);
+set request.uid = :'A'; select market_save_profile('Rowan'); select market_save_stall('Stall One', 'stall-one', '', 'Riverside', '{"shape":"cape","pattern":"halves","a":"#b3451a","b":"#8f3410","ink":"#ffffff","icon":"flame"}', 80, false);
 set request.uid = :'B'; select market_save_profile('Alex'); set request.uid = :'C'; select market_save_profile('Sam');
 select ok(fails($$select market_save_profile('ALEX')$$, '%already uses%'), 'names are unique');
 set request.uid = :'A';
@@ -24,7 +24,7 @@ select ok(market_stall('stall-one') is null, 'a closed stall is private');
 select ok((select count(*) from market_decks) = 0 and (select count(*) from market_items) = 0 and (select count(*) from market_stalls) = 0, 'other people''s decks and tables are unreadable');
 select ok(fails($$select * from market_priced$$, '%permission denied%') and fails($$select market_apply_lines(null,'[]',null,null,'')$$, '%permission denied%') and fails($$update market_items set qty = 99$$, '%permission denied%') and fails($$select usd_cad from market_settings$$, '%permission denied%'), 'internals are locked');
 select ok(fails($$insert into market_decks(owner_id, name, entries) values ('00000000-0000-0000-0000-000000000001', 'x', '[]')$$, '%row-level security%'), 'can''t write someone else''s deck');
-set request.uid = :'A'; select market_save_stall('Stall One', 'stall-one', '', 'Chilliwack', '{"shape":"cape","pattern":"halves","a":"#b3451a","b":"#8f3410","ink":"#ffffff","icon":"flame"}', 80, true); select market_set_in_deck(jsonb_build_object(it('Rhystic Study'), 1));
+set request.uid = :'A'; select market_save_stall('Stall One', 'stall-one', '', 'Riverside', '{"shape":"cape","pattern":"halves","a":"#b3451a","b":"#8f3410","ink":"#ffffff","icon":"flame"}', 80, true); select market_set_in_deck(jsonb_build_object(it('Rhystic Study'), 1));
 
 reset role; set role anon; set request.uid = '';
 select ok(jsonb_array_length(market_stall('stall-one')->'items') = 3 and market_stall('stall-one')::text not like '%Fake Lotus%', 'anyone can browse; proxies are not listed');
@@ -63,7 +63,7 @@ select market_set_claims(array(select id from market_claims where card->>'name' 
 select ok((select qty from market_items where name = 'Opt') = 1, 'undo a sale');
 
 -- trades
-set request.uid = :'B'; select market_save_stall('Alex Cards', 'alex', '', 'Chilliwack', '{"shape":"cape","pattern":"halves","a":"#b3451a","b":"#8f3410","ink":"#ffffff","icon":"flame"}', 100, true);
+set request.uid = :'B'; select market_save_stall('Alex Cards', 'alex', '', 'Riverside', '{"shape":"cape","pattern":"halves","a":"#b3451a","b":"#8f3410","ink":"#ffffff","icon":"flame"}', 100, true);
 select market_import('[{"card_id":"10000000-0000-0000-0000-000000000009","name":"Swap Card","set":"ABC","cn":"1","finish":"normal","cond":"NM","qty":1}]');
 select market_dibs(jsonb_build_array(jsonb_build_object('id', it('Opt'), 'qty', 1)));
 select market_save_trade(null, :'A', null, jsonb_build_array(jsonb_build_object('item_id', it('Swap Card'), 'name', 'Swap Card', 'qty', 1, 'value', 30)), jsonb_build_array(jsonb_build_object('item_id', it('Opt'), 'name', 'Opt', 'qty', 1, 'value', 50)), 20, 'deal?');
@@ -82,7 +82,7 @@ select ok((select status from market_trades where partner_name = 'Guy at the LGS
 
 -- crests, market search, in search of
 set request.uid = :'A';
-select ok(fails($$select market_save_stall('S', 's1', '', 'Chilliwack', '{"shape":"cape","pattern":"plain","a":"red","b":"#000000","ink":"#ffffff","icon":"flame"}', 80, true)$$, '%stall details%') and fails($$select market_save_stall('Stall One', 'stall-one', '', 'Chilliwack', '{"shape":"cape","pattern":"plain","a":"#000000","b":"#000000","ink":"#ffffff","icon":"<img>"}', 80, true)$$, '%stall details%'), 'only real crest parts are accepted');
+select ok(fails($$select market_save_stall('S', 's1', '', 'Riverside', '{"shape":"cape","pattern":"plain","a":"red","b":"#000000","ink":"#ffffff","icon":"flame"}', 80, true)$$, '%stall details%') and fails($$select market_save_stall('Stall One', 'stall-one', '', 'Riverside', '{"shape":"cape","pattern":"plain","a":"#000000","b":"#000000","ink":"#ffffff","icon":"<img>"}', 80, true)$$, '%stall details%'), 'only real crest parts are accepted');
 select market_import('[{"card_id":"10000000-0000-0000-0000-000000000021","name":"Lórien Revealed","set":"LTR","cn":"60","finish":"normal","cond":"NM","qty":1},{"card_id":"10000000-0000-0000-0000-000000000022","name":"Delver of Secrets // Insectile Aberration","set":"ISD","cn":"51","finish":"foil","cond":"NM","qty":1},{"card_id":"10000000-0000-0000-0000-000000000023","name":"Hidden 100% Gem","set":"ISD","cn":"5","finish":"normal","cond":"NM","qty":1},{"card_id":"10000000-0000-0000-0000-000000000004","name":"Race Card","set":"XLN","cn":"9","finish":"normal","cond":"NM","qty":1}]');
 update market_items set price_override = 10 where name like 'Lórien%'; update market_items set hidden = true where name like 'Hidden%';
 reset role; set role anon; set request.uid = '';
@@ -104,7 +104,7 @@ select ok((select count(*) from market_wants) = 0 and fails('select * from marke
 select market_have((select (x->>'id')::uuid from jsonb_array_elements(market_board()) x where x->>'name' = 'Black Lotus'));
 set request.uid = :'C';
 create temp table al2 as select market_my_alerts() j;
-select ok((select jsonb_array_length(j) = 4 from al2) and (select count(*) from al2, jsonb_array_elements(j) x where x->>'unseen' = 'true') = 2 and (select j::text like '%"who": "Sterling"%' from al2), 'a card listed later alerts, and so does "I have this"');
+select ok((select jsonb_array_length(j) = 4 from al2) and (select count(*) from al2, jsonb_array_elements(j) x where x->>'unseen' = 'true') = 2 and (select j::text like '%"who": "Rowan"%' from al2), 'a card listed later alerts, and so does "I have this"');
 select market_dibs(jsonb_build_array(jsonb_build_object('id', it('Lórien Revealed'), 'qty', 1)));
 select ok((select x->>'gone' from jsonb_array_elements(market_my_alerts()) x where x->>'set' = 'ltr') = 'true', 'claimed cards show as gone');
 delete from market_wants where name = 'Black Lotus'; select ok(jsonb_array_length(market_my_alerts()) = 3, 'removing a post clears its alerts');
@@ -114,7 +114,7 @@ reset role; set role authenticated; set request.uid = :'A';
 select market_import('[{"card_id":"10000000-0000-0000-0000-0000000000ee","name":"Lapse Card","set":"tst","set_name":"Test","cn":"9","rarity":"rare","finish":"normal","cond":"NM","lang":"en","qty":1}]'::jsonb || (select coalesce(jsonb_agg(jsonb_build_object('card_id', card_id, 'name', name, 'set', set_code, 'set_name', set_name, 'cn', cn, 'rarity', rarity, 'finish', finish, 'cond', src_condition, 'lang', language, 'signed', signed, 'altered', altered, 'misprint', misprint, 'proxy', proxy, 'qty', qty)), '[]') from market_items where owner_id = auth.uid() and qty > 0));
 create or replace function pg_temp.lapse() returns jsonb language sql as $$ select x from jsonb_array_elements(market_my_claims()) x where x->'card'->>'name' = 'Lapse Card' order by x->>'at' limit 1 $$;
 set request.uid = :'B'; select market_dibs(jsonb_build_array(jsonb_build_object('id', it('Lapse Card'), 'qty', 1)));
-select ok(pg_temp.lapse()->>'status' = 'held' and (pg_temp.lapse()->>'expires')::timestamptz between now() + interval '13 days' and now() + interval '15 days' and pg_temp.lapse()->>'area' = 'Chilliwack', 'dibs last 14 days and say where to pick up');
+select ok(pg_temp.lapse()->>'status' = 'held' and (pg_temp.lapse()->>'expires')::timestamptz between now() + interval '13 days' and now() + interval '15 days' and pg_temp.lapse()->>'area' = 'Riverside', 'dibs last 14 days and say where to pick up');
 reset role; update market_claims set expires_at = now() + interval '1 day' where card->>'name' = 'Lapse Card'; set role authenticated;
 set request.uid = :'B'; select ok(market_set_claims(array[(pg_temp.lapse()->>'id')::uuid], 'held') = 0, 'shoppers can''t extend their own dibs');
 set request.uid = :'A'; select ok(market_set_claims(array[(pg_temp.lapse()->>'id')::uuid], 'held') = 1 and (pg_temp.lapse()->>'expires')::timestamptz > now() + interval '13 days', 'the seller can hold a card longer');

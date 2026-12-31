@@ -10,19 +10,19 @@ type K = Omit<Claim, 'role' | 'who' | 'slug'> & { seller: string; buyer: string 
 type T = { id: string; a: string; b: string | null; an: string; bn: string; give: Line[]; get: Line[]; cash: number; note: string; status: Trade['status']; turn: string | null; updated: string };
 const RATE = 1.37, uid = () => 'x' + Math.random().toString(36).slice(2, 10), copy = <X,>(x: X): X => JSON.parse(JSON.stringify(x)), now = () => new Date().toISOString();
 const total = (l: Line[]) => Math.round(l.reduce((t, x) => t + x.qty * x.value, 0) * 100) / 100;
-export const DEMO_USERS = [{ id: 'mira', name: 'Mira', label: 'a shopper' }, { id: 'sterling', name: 'Sterling', label: 'a seller' }];
+export const DEMO_USERS = [{ id: 'mira', name: 'Mira', label: 'a shopper' }, { id: 'rowan', name: 'Rowan', label: 'a seller' }];
 
 const soon = () => new Date(Date.now() + 14 * 864e5).toISOString();
 export function createDemoApi(current: () => string | null): MarketApi {
   const cards = new Map<string, Card>(CARDS.map((c) => [c.i, c]));
-  const names: Record<string, string> = { sterling: 'Sterling', mira: 'Mira', torben: 'Torben', alex: 'Alex' };
+  const names: Record<string, string> = { rowan: 'Rowan', mira: 'Mira', torben: 'Torben', alex: 'Alex' };
   const stalls: Record<string, StallForm & { imported_at: string | null }> = {
-    sterling: { name: "Sterling's Stall", slug: 'sterling', blurb: 'Fifteen years of Commander staples, goblins and good intentions. Pick up on Thursdays.', area: 'Chilliwack', crest: { shape: 'cape', pattern: 'sash', a: '#b3451a', b: '#7a2a0d', ink: '#ffffff', icon: 'flame' }, pct: 80, open: true, imported_at: now() },
-    mira: { name: 'The Green Ledger', slug: 'green-ledger', blurb: 'Ramp, elves and very large dinosaurs.', area: 'Abbotsford', crest: { shape: 'shield', pattern: 'chevron', a: '#1f4d3a', b: '#4b6d30', ink: '#f3ead6', icon: 'tree' }, pct: 90, open: true, imported_at: now() },
-    torben: { name: 'Odds and Artifacts', slug: 'odds-and-artifacts', blurb: 'If it taps, I probably have two.', area: 'Langley', crest: { shape: 'hex', pattern: 'border', a: '#23375e', b: '#c98a1b', ink: '#f3ead6', icon: 'cog' }, pct: 75, open: true, imported_at: now() },
+    rowan: { name: "Rowan's Stall", slug: 'rowan', blurb: 'Commander staples, goblins and good intentions. Pick up on Thursdays.', area: 'Riverside', crest: { shape: 'cape', pattern: 'sash', a: '#b3451a', b: '#7a2a0d', ink: '#ffffff', icon: 'flame' }, pct: 80, open: true, imported_at: now() },
+    mira: { name: 'The Green Ledger', slug: 'green-ledger', blurb: 'Ramp, elves and very large dinosaurs.', area: 'Old Town', crest: { shape: 'shield', pattern: 'chevron', a: '#1f4d3a', b: '#4b6d30', ink: '#f3ead6', icon: 'tree' }, pct: 90, open: true, imported_at: now() },
+    torben: { name: 'Odds and Artifacts', slug: 'odds-and-artifacts', blurb: 'If it taps, I probably have two.', area: 'North Side', crest: { shape: 'hex', pattern: 'border', a: '#23375e', b: '#c98a1b', ink: '#f3ead6', icon: 'cog' }, pct: 75, open: true, imported_at: now() },
   };
   const items: Row[] = ROWS.map(([card_id, finish, qty, nm, added], n) => {
-    const c = cards.get(card_id)!, owner = n < 27 ? 'sterling' : n < 32 ? 'mira' : 'torben';
+    const c = cards.get(card_id)!, owner = n < 27 ? 'rowan' : n < 32 ? 'mira' : 'torben';
     return { id: 'i' + n, owner, card_id, name: c.n, set: c.s, set_name: c.sn, cn: c.cn, rarity: c.r, finish, cond: n % 13 === 5 ? 'LP' : 'NM', lang: 'en', qty, in_deck: 0, nm, added, checked: n % 9 !== 7 };
   });
   let wants: (WantForm & { id: string; owner: string; finish: WantFinish; min_cond: Cond; at: string })[] = [], seen = new Set<string>();
@@ -48,15 +48,15 @@ export function createDemoApi(current: () => string | null): MarketApi {
     }
   };
   // a lived-in market to look at
-  for (const [name, list] of [['Goblin aggro', 'Kiki-Jiki, Mirror Breaker\nWarren Instigator\nImpact Tremors\nCoat of Arms\nGoblin Lackey'], ['Vampires', 'Edgar Markov\nExquisite Blood\nBlood Crypt\nRoaming Throne\nSanguine Bond']]) decks.push({ id: uid(), owner: 'sterling', name, entries: readDeck(list).entries });
-  Object.entries(allocateDecks(items.filter((r) => r.owner === 'sterling').map((r) => ({ ...r, value: r.nm })), decks).inDeck).forEach(([id, n]) => { items.find((r) => r.id === id)!.in_deck = n; });
+  for (const [name, list] of [['Goblin aggro', 'Kiki-Jiki, Mirror Breaker\nWarren Instigator\nImpact Tremors\nCoat of Arms\nGoblin Lackey'], ['Vampires', 'Edgar Markov\nExquisite Blood\nBlood Crypt\nRoaming Throne\nSanguine Bond']]) decks.push({ id: uid(), owner: 'rowan', name, entries: readDeck(list).entries });
+  Object.entries(allocateDecks(items.filter((r) => r.owner === 'rowan').map((r) => ({ ...r, value: r.nm })), decks).inDeck).forEach(([id, n]) => { items.find((r) => r.id === id)!.in_deck = n; });
   const seed = (n: string, who: string, note = '') => { const r = find(n); claims.push(claim(r, who, names[who], 1, priced(r).price, 'held', note)); };
   seed('Smothering Tithe', 'alex', 'Can grab these Thursday'); seed('Sneak Attack', 'alex', 'Can grab these Thursday'); seed('Crypt Ghast', 'torben'); seed('Mindcrank', 'alex');
-  { const r = find('Mystical Tutor'); r.qty = 0; claims.push(claim(r, null, 'Joe from the LGS', 1, 22, 'sold')); }
-  trades.push({ id: uid(), a: 'torben', b: 'sterling', an: 'Torben', bn: 'Sterling', give: [line(find('Staff of Domination')), line(find("Urza's Incubator"))], get: [line(find('Mana Confluence'))], cash: 0, note: 'Straight swap?', status: 'proposed', turn: 'sterling', updated: now() });
+  { const r = find('Mystical Tutor'); r.qty = 0; claims.push(claim(r, null, 'Someone at game night', 1, 22, 'sold')); }
+  trades.push({ id: uid(), a: 'torben', b: 'rowan', an: 'Torben', bn: 'Rowan', give: [line(find('Staff of Domination')), line(find("Urza's Incubator"))], get: [line(find('Mana Confluence'))], cash: 0, note: 'Straight swap?', status: 'proposed', turn: 'rowan', updated: now() });
 
   const want = (owner: string, n: string, o: Partial<WantForm> = {}) => wants.push({ id: uid(), owner, name: cards.get(find(n).card_id)!.n, card_id: find(n).card_id, finish: 'any', min_cond: 'DMG', at: now(), ...o });
-  want('sterling', 'Neheb', { max_price: 20, note: 'For the big red deck' }); want('sterling', 'Mindcrank'); want('mira', 'Gamble'); want('mira', 'Sneak Attack', { min_cond: 'LP' }); want('alex', 'Land Tax', { note: 'Any printing is fine' }); want('torben', 'Exquisite Blood', { max_price: 50 });
+  want('rowan', 'Neheb', { max_price: 20, note: 'For the big red deck' }); want('rowan', 'Mindcrank'); want('mira', 'Gamble'); want('mira', 'Sneak Attack', { min_cond: 'LP' }); want('alex', 'Land Tax', { note: 'Any printing is fine' }); want('torben', 'Exquisite Blood', { max_price: 50 });
   const fits = (w: (typeof wants)[number], r: Row) => normName(r.name) === normName(w.name) && r.qty > 0 && !r.proxy && (!w.set || (w.set === r.set && (!w.cn || w.cn === r.cn))) && (w.finish === 'any' || (w.finish === 'normal') === (r.finish === 'normal')) && RANK.indexOf(r.cond) <= RANK.indexOf(w.min_cond);
   const open = (r: Row) => !r.hidden && !r.proxy && stalls[r.owner]?.open && r.qty > r.in_deck + held(r.id);
 

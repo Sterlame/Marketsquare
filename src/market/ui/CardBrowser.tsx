@@ -11,7 +11,7 @@ const stub = (r: Item): Card => ({ i: r.card_id, n: r.name, m: '', v: 0, t: '', 
 export function toEntries(d: StallData, cards: Map<string, Card>): StallEntry[] {
   const who = new Map<string, string[]>();
   for (const k of d.dibs) { const l = who.get(k.item) || []; if (!l.includes(k.who)) l.push(k.who); who.set(k.item, l); }
-  return d.items.map((r) => ({ r, c: cards.get(r.card_id) || stub(r), cad: r.price, used: r.in_deck || 0, taken: r.held || 0, free: r.proxy ? 0 : Math.max(0, r.qty - (r.in_deck || 0) - (r.held || 0)), who: who.get(r.id) || [] }));
+  return d.items.map((r) => ({ r, c: cards.get(r.card_id) || stub(r), cad: r.price, used: r.in_deck || 0, taken: r.held || 0, free: Math.max(0, r.qty - (r.in_deck || 0) - (r.held || 0)), who: who.get(r.id) || [] }));
 }
 
 const blank = { cm: 'c>=', col: [] as string[], type: [] as string[], rar: [] as string[], cond: [] as string[], only: [] as string[], set: '', fmt: '', fin: '', lang: '', kw: '', artist: '', text: '', mv0: '', mv1: '', cad0: '', cad1: '', pow0: '', pow1: '', tou0: '', tou1: '' };
@@ -57,7 +57,7 @@ function FilterSet({ f, set, entries }: { f: F; set: (f: F) => void; entries: St
     <section><h3>Condition</h3>{chips('cond', CONDS.map((c) => [c, <span title={COND[c]}>{c}</span>]))}</section>
     <section className="gg-stack">{sel('set', 'Set', opts.sets)}{txt('text', 'Rules text contains')}{sel('kw', 'Keyword', opts.kw.map((x) => [x, x]))}{sel('fmt', 'Legal in', opts.fmt.map((x) => [x, cap(x)]))}</section>
     {range('pow', 'Power')}{range('tou', 'Toughness')}
-    <section><h3>Printing</h3>{chips('only', [['fullart', 'Full art'], ['borderless', 'Borderless'], ['showcase', 'Showcase'], ['retro', 'Retro frame'], ['signed', 'Signed'], ['altered', 'Altered']])}</section>
+    <section><h3>Printing</h3>{chips('only', [['fullart', 'Full art'], ['borderless', 'Borderless'], ['showcase', 'Showcase'], ['retro', 'Retro frame'], ['signed', 'Signed'], ['altered', 'Altered'], ['proxy', 'Proxy']])}</section>
     <section className="gg-stack">{sel('fin', 'Finish', [['nonfoil', 'Non-foil'], ['foil', 'Foil'], ['etched', 'Etched foil']])}{sel('lang', 'Language', opts.lang.map((x) => [x, x.toUpperCase()]))}{txt('artist', 'Artist')}</section>
     <section><details><summary>Search shortcuts</summary><p className="gg-dim gg-small" style={{ margin: '4px 0 12px' }}>Type these in the search box. Put <code>-</code> in front to leave something out, or <code>or</code> between two.</p>
       <div className="gg-syn">{[['t:goblin', 'Type'], ['o:"draw a card"', 'Rules text'], ['c:ur', 'Colours'], ['id<=esper', 'Fits an Esper commander'], ['mv<=2', 'Mana value'], ['pow>=4', 'Power, or tou'], ['cad<5', 'Price in CAD'], ['r>=rare', 'Rarity'], ['s:mh2', 'Set'], ['cond:lp', 'Condition'], ['kw:flying', 'Keyword'], ['f:modern', 'Format'], ['a:rush', 'Artist'], ['year<2003', 'Year printed'], ['is:foil', 'Also free, indeck, dibbed, commander, gc, reserved, signed, dfc']].map(([a, b]) => <FragmentPair key={a} a={a} b={b} />)}</div></details></section>

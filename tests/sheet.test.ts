@@ -116,6 +116,30 @@ describe('the sheet backend', () => {
   it('one person’s fault doesn’t leak details', async () => { const r = JSON.parse(await g.post(JSON.stringify({ calls: [{ m: 'stall', a: [null] }, { m: 'row' }] }))).res; expect(r[1].ok).toBe(1); });
 });
 
+it('proxies, price changes, banners and messages', async () => {
+  mode = 'ok'; const { g, at, invite } = world(), S = at(), A = at(), C = at(); await S.auth.join('Rowan', 'correct horse', invite); await A.auth.join('Alex', 'battery staple', invite); await C.auth.join('Sam', 'staple battery', invite);
+  const form = { name: 'Rowan', slug: 'rowan', blurb: '', area: '', crest, pct: 100, open: true }, file = csv([['Gamble', 2], ['Other', 1]]), get = async (n: string) => (await A.api.stall('rowan'))!.items.find((x) => x.name === n)!;
+  await S.api.saveStall(form); await S.api.importItems([file[0], { ...file[1], proxy: true }], true); await S.api.syncCards(); await S.api.syncPrices();
+  const p = await get('Other'); expect(p).toMatchObject({ proxy: true, value: 0, price: 0 }); expect(p.est).toBeUndefined(); expect(g.fetched.some((u) => u.includes('facetoface') && /other/i.test(u))).toBe(false);
+  // the seller's own tag wins, and a fresh file doesn't split the card or bring the old tag back
+  const gam = await get('Gamble'); await S.api.setItem(gam.id, { proxy: true, price_override: 6 }); await S.api.setItem(p.id, { proxy: false }); await S.api.importItems([file[0], { ...file[1], proxy: true }], true);
+  expect((await A.api.stall('rowan'))!.items.length).toBe(2); expect(await get('Gamble')).toMatchObject({ id: gam.id, proxy: true, price: 6 }); expect((await get('Other')).proxy).toBeUndefined(); expect((await get('Other')).value).toBeGreaterThan(0);
+  await A.api.saveWants([{ name: 'Gamble' }]); expect(await A.api.alerts()).toEqual([]); // a proxy never answers an ISO post
+  await A.api.dibs([{ id: gam.id, qty: 1 }], ''); let k = (await A.api.claims())[0]; expect(k).toMatchObject({ price: 6, card: { proxy: true } }); expect(k.est).toBe(false);
+  await expect(A.api.setClaimPrice(k.id, 1)).rejects.toThrow(/gone/); await S.api.setClaimPrice(k.id, 4.5); k = (await A.api.claims())[0]; expect(k).toMatchObject({ price: 4.5, was: 6 }); await S.api.setClaimPrice(k.id, 6); expect((await A.api.claims())[0].was).toBeUndefined(); await expect(S.api.setClaimPrice(k.id, NaN)).rejects.toThrow(/right/);
+  // trades: the tag and the market value come from the stall, not the browser
+  const oth = await get('Other'), sid = (await A.api.claims())[0].who_id!; await A.api.saveTrade({ partner_id: sid, partner: 'Rowan', give: [], get: [{ item_id: gam.id, card_id: gam.card_id, name: 'Gamble', set: 'cmm', cn: '1', finish: 'normal', cond: 'NM', qty: 1, value: 3 }, { item_id: oth.id, card_id: oth.card_id, name: 'Other', set: 'cmm', cn: '2', finish: 'normal', cond: 'NM', qty: 1, value: 1, face: 999 }], cash: 4, note: '' });
+  const t = (await S.api.trades())[0]; expect(t.give[0]).toMatchObject({ proxy: true, face: 0, value: 3 }); expect(t.give[1]).toMatchObject({ face: oth.value, value: 1 });
+  const banner = { id: gam.card_id, name: 'Gamble', artist: 'A. Painter', y: 20 }; await S.api.saveStall({ ...form, banner }); expect((await A.api.row())[0].banner).toEqual(banner); await S.api.saveStall(form); expect((await A.api.stall('rowan'))!.stall.banner).toEqual(banner); await S.api.saveStall({ ...form, banner: null }); expect((await A.api.row())[0].banner).toBeUndefined();
+  // messages
+  const rev = g.props.get('REV'); await A.api.send(sid, '  Still near mint? ', { card_id: gam.card_id, name: 'Gamble', set: 'cmm', cn: '1', finish: 'normal', slug: 'rowan', item: gam.id }); expect(g.props.get('REV')).toBe(rev);
+  const [th] = await S.api.threads(); expect(th).toMatchObject({ who: 'Alex', last: 'Still near mint?', unread: 1, mine: false }); expect((await A.api.threads())[0]).toMatchObject({ who: 'Rowan', slug: 'rowan', unread: 0, mine: true });
+  expect((await S.api.messages(th.id)).list[0]).toMatchObject({ mine: false, body: 'Still near mint?', about: { name: 'Gamble', item: gam.id } }); await S.api.readThread(th.id); expect((await S.api.threads())[0].unread).toBe(0);
+  await S.api.send(th.id, 'Yes'); expect((await A.api.messages(sid)).list.map((m) => [m.mine, m.body])).toEqual([[true, 'Still near mint?'], [false, 'Yes']]); expect(await C.api.threads()).toEqual([]); expect((await C.api.messages(sid)).list).toEqual([]);
+  await expect(A.api.send(sid, '  ')).rejects.toThrow(/Write/); await expect(A.api.send(th.id, 'me')).rejects.toThrow(/here/); await expect(at().api.threads()).rejects.toThrow(/Sign in/);
+  for (let i = 0; i < 79; i++) await A.api.send(sid, 'm' + i); await expect(A.api.send(sid, 'too many')).rejects.toThrow(/a lot of messages/); expect(g.errors).toEqual([]);
+});
+
 it('two runs at once: a price check keeps what a card lookup saved meanwhile, and lost estimates are repaired', async () => {
   let during: (() => void) | null = null; const { g, at, invite } = world((u, o) => { if (u.includes('facetoface')) during?.(); return web(u, o); }), S = at(); mode = 'ok';
   await S.auth.join('Rowan', 'correct horse', invite); await S.api.saveStall({ name: 'Rowan', slug: 'rowan', blurb: '', area: '', crest, pct: 100, open: true }); await S.api.importItems(csv([['Unlisted', 1], ['Other', 1]]), true); await S.api.syncCards();
@@ -147,7 +171,7 @@ describe.runIf(process.env.REAL_CSV && existsSync(process.env.REAL_CSV!))('a rea
     const { g, at, invite } = world(), S = at(), rows = readCollection(readFileSync(process.env.REAL_CSV!, 'utf8')).rows; await S.auth.join('Rowan', 'correct horse', invite); await S.api.saveStall({ name: 'Rowan', slug: 'rowan', blurb: '', area: '', crest, pct: 100, open: true });
     const time = async (n: string, f: () => Promise<any>) => { const t = Date.now(), r = await f(); console.log(n, Date.now() - t, 'ms'); return r; };
     const r = await time('import', () => S.api.importItems(rows, true)); expect(r.cards).toBe(rows.reduce((t, x) => t + x.qty, 0)); await time('card details', async () => { while ((await S.api.syncCards()).left); }); const d = await time('stall', async () => (await at().api.stall('rowan'))!);
-    const k = (l: any[]) => l.map((x) => [x.card_id, x.name, x.set.toLowerCase(), x.set_name, x.cn, x.finish, x.cond, x.lang, x.qty].join('|')).sort(); expect(k(d.items)).toEqual(k(rows.filter((x) => !x.proxy))); await time('one dibs', async () => { const A = at(); await A.auth.join('Alex', 'battery staple', invite); await A.api.dibs([{ id: d.items[0].id, qty: 1 }], ''); });
+    const k = (l: any[]) => l.map((x) => [x.card_id, x.name, x.set.toLowerCase(), x.set_name, x.cn, x.finish, x.cond, x.lang, x.qty].join('|')).sort(); expect(k(d.items)).toEqual(k(rows)); await time('one dibs', async () => { const A = at(); await A.auth.join('Alex', 'battery staple', invite); await A.api.dibs([{ id: d.items[0].id, qty: 1 }], ''); });
     for (const s of g.sheets.values()) console.log(s.name, s.getLastRow() - 1, 'rows', s.getLastColumn(), 'columns', Math.round(JSON.stringify(s.g).length / 1024), 'KB'); expect(g.errors).toEqual([]);
   }, 60000);
 });

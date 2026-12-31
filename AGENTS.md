@@ -29,7 +29,7 @@ const api = createSupabaseApi(supabase); // once, at module level
 <MarketApp
   api={api}
   user={session ? { id: session.user.id } : null}
-  path={pathInsideTheMarket}                 // "/", "/s/<stall>", "/s/<stall>/<card>", "/iso", "/dibs", "/mine/<tab>", "/trades/..."
+  path={pathInsideTheMarket}                 // "/", "/s/<stall>", "/s/<stall>/<card>", "/iso", "/dibs", "/mine/<tab>", "/trades/...", "/inbox/<person>"
   navigate={(to) => navigate('/merchants-corner' + to)}
   theme="dark"                                // or "parchment" to sit on the site's light pages
   onSignIn={() => navigate('/auth?mode=signin&returnTo=' + encodeURIComponent(location.pathname))}
@@ -67,6 +67,9 @@ The small brass icons in `ui/Icons.tsx` are original drawings made to sit beside
 - Dibs run out by time, not by a job: a `held` claim only counts while `expires_at > now()`. Any new query on held claims needs both checks.
 - `market_dibs` locks the card row before counting. That lock is why two people can't claim the same copy.
 - `in_deck` counts are worked out in the seller's browser (`allocateDecks`) and saved each time My stall opens.
+- Proxies are listed with a tag that follows them into dibs, trades and logs. They never get a market value and never answer an ISO post. The seller's own tag (`flip` in the sheet, `proxy_tag` in SQL) beats the import file's.
+- Trade lines carry `face`, the market value worked out by the backend, so a value typed by hand is visible to both sides.
+- Messages go through functions only. There's a limit of 80 in 10 minutes and no blocking yet: add that before opening the market beyond people who know each other.
 - Crests are drawn from a fixed set of parts, never uploaded. `market_crest_ok` in SQL and `Crest.tsx` list the same shapes and patterns.
 - `card.ts` exists twice, and `conditionValue` in it mirrors `market_calc` in SQL. Change them together. `npm test` checks the two files match.
 - Keep the pauses in `market-sync`. Scryfall allows two bulk requests a second, and Face to Face owes us nothing.

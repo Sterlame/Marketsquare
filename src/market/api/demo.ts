@@ -3,7 +3,7 @@ import { conditionValue, usdOf, type Card, type Cond } from '../lib/card';
 import { allocateDecks, normName, readDeck } from '../lib/files';
 import { CARDS, ROWS } from './demoData';
 import * as scryfall from './scryfall';
-import type { Alert, Claim, Deck, Found, Item, Line, MarketApi, StallForm, Trade, Want, WantFinish, WantForm } from './types';
+import type { About, Alert, Claim, Deck, Found, Item, Line, MarketApi, Message, StallForm, Trade, Want, WantFinish, WantForm } from './types';
 
 type Row = Omit<Item, 'held' | 'price' | 'value' | 'est'> & { owner: string; nm: number; in_deck: number };
 type K = Omit<Claim, 'role' | 'who' | 'slug'> & { seller: string; buyer: string | null; buyer_name: string };
@@ -31,10 +31,11 @@ export function createDemoApi(current: () => string | null): MarketApi {
   const me = () => { const u = current(); if (!u || !names[u]) throw new Error('Sign in and choose a display name first.'); return u; };
   const held = (id: string, not?: string | null) => claims.filter((k) => k.item === id && k.status === 'held' && (not === undefined || k.buyer !== not)).reduce((t, k) => t + k.qty, 0);
   const priced = (r: Row): Item => {
+    if (r.proxy) return { ...r, held: held(r.id), value: 0, est: false, price: r.override ?? 0, checked: false };
     const v = r.checked ? conditionValue(r.nm, r.nm * 0.8, 0, RATE, r.cond) : conditionValue(0, 0, usdOf(cards.get(r.card_id)!, r.finish), RATE, r.cond);
     return { ...r, held: held(r.id), value: v.value, est: v.est, price: r.override ?? Math.round(v.value * stalls[r.owner].pct) / 100 };
   };
-  const snap = (r: Row) => ({ card_id: r.card_id, name: r.name, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond });
+  const snap = (r: Row) => ({ card_id: r.card_id, name: r.name, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond, proxy: r.proxy });
   const mine = (id: string) => { const r = items.find((x) => x.id === id && x.owner === me()); if (!r) throw new Error("That card isn't in your stall."); return r; };
   const claim = (r: Row, buyer: string | null, buyer_name: string, qty: number, price: number, status: K['status'], note = ''): K => ({ id: uid(), item: r.id, seller: r.owner, buyer, buyer_name, qty, price, est: false, status, note, card: snap(r), at: now(), updated: now(), expires: soon() });
   const find = (n: string) => items.find((r) => r.name.startsWith(n))!;
@@ -55,38 +56,43 @@ export function createDemoApi(current: () => string | null): MarketApi {
   { const r = find('Mystical Tutor'); r.qty = 0; claims.push(claim(r, null, 'Someone at game night', 1, 22, 'sold')); }
   trades.push({ id: uid(), a: 'torben', b: 'rowan', an: 'Torben', bn: 'Rowan', give: [line(find('Staff of Domination')), line(find("Urza's Incubator"))], get: [line(find('Mana Confluence'))], cash: 0, note: 'Straight swap?', status: 'proposed', turn: 'rowan', updated: now() });
 
+  // One custom proxy with a price on it, a few lines of chat, and a stall that chose its own banner.
+  items.push({ ...find('Gemstone Caverns'), id: 'proxy1', proxy: true, qty: 1, in_deck: 0, override: 6 });
+  { const c = cards.get(find('Yavimaya, Cradle').card_id)!; stalls.rowan.banner = { id: c.i, name: c.n, artist: c.a, y: 45 }; }
+  let talks: { from: string; to: string; body: string; at: string; about?: About; read?: boolean }[] = [];
+  { const r = find('Smothering Tithe'), at = (m: number) => new Date(Date.now() - m * 60000).toISOString(); talks.push({ from: 'alex', to: 'rowan', body: 'Is this one still near mint? Any whitening on the back?', at: at(95), read: true, about: { ...snap(r), slug: 'rowan', item: r.id } }, { from: 'rowan', to: 'alex', body: 'Pack to sleeve. I can send a photo tonight.', at: at(80), read: true }, { from: 'alex', to: 'rowan', body: 'Perfect. See you Thursday, I also have the Mindcrank in my basket.', at: at(12) }); }
   const want = (owner: string, n: string, o: Partial<WantForm> = {}) => wants.push({ id: uid(), owner, name: cards.get(find(n).card_id)!.n, card_id: find(n).card_id, finish: 'any', min_cond: 'DMG', at: now(), ...o });
   want('rowan', 'Neheb', { max_price: 20, note: 'For the big red deck' }); want('rowan', 'Mindcrank'); want('mira', 'Gamble'); want('mira', 'Sneak Attack', { min_cond: 'LP' }); want('alex', 'Land Tax', { note: 'Any printing is fine' }); want('torben', 'Exquisite Blood', { max_price: 50 });
   const fits = (w: (typeof wants)[number], r: Row) => normName(r.name) === normName(w.name) && r.qty > 0 && !r.proxy && (!w.set || (w.set === r.set && (!w.cn || w.cn === r.cn))) && (w.finish === 'any' || (w.finish === 'normal') === (r.finish === 'normal')) && RANK.indexOf(r.cond) <= RANK.indexOf(w.min_cond);
-  const open = (r: Row) => !r.hidden && !r.proxy && stalls[r.owner]?.open && r.qty > r.in_deck + held(r.id);
+  const open = (r: Row) => !r.hidden && stalls[r.owner]?.open && r.qty > r.in_deck + held(r.id);
 
   const api: MarketApi = {
     async search(q) {
       const k = normName(q); if (k.length < 2) return [];
-      const l = items.filter((r) => r.qty > 0 && !r.hidden && !r.proxy && stalls[r.owner]?.open && normName(r.name).includes(k)).map((r): Found => ({ ...priced(r), slug: stalls[r.owner].slug, stall: stalls[r.owner].name, area: stalls[r.owner].area || undefined, crest: stalls[r.owner].crest, mine: r.owner === current(), dibs_by: [...new Set(claims.filter((c) => c.item === r.id && c.status === 'held').map((c) => c.buyer_name))].join(', ') || undefined }));
-      return copy(l.sort((a, b) => Number(normName(b.name) === k) - Number(normName(a.name) === k) || a.name.localeCompare(b.name) || a.value - b.value));
+      const l = items.filter((r) => r.qty > 0 && !r.hidden && stalls[r.owner]?.open && normName(r.name).includes(k)).map((r): Found => ({ ...priced(r), slug: stalls[r.owner].slug, stall: stalls[r.owner].name, area: stalls[r.owner].area || undefined, crest: stalls[r.owner].crest, mine: r.owner === current(), dibs_by: [...new Set(claims.filter((c) => c.item === r.id && c.status === 'held').map((c) => c.buyer_name))].join(', ') || undefined }));
+      return copy(l.sort((a, b) => Number(normName(b.name) === k) - Number(normName(a.name) === k) || a.name.localeCompare(b.name) || Number(!!a.proxy) - Number(!!b.proxy) || a.value - b.value));
     },
-    board: async () => { const u = current(); return copy(wants.map((w): Want => ({ ...w, max_price: w.max_price ?? undefined, who: names[w.owner], mine: w.owner === u, have: (u && w.owner !== u && items.filter((r) => r.owner === u && fits(w, r)).reduce((t, r) => t + r.qty, 0)) || undefined, told: alerts.some((a) => a.want === w.id && a.from === u) })).sort((a, b) => Number(b.mine) - Number(a.mine) || (a.at < b.at ? 1 : -1))); },
+    board: async () => { const u = current(); return copy(wants.map((w): Want => ({ ...w, max_price: w.max_price ?? undefined, who: names[w.owner], who_id: w.owner, mine: w.owner === u, have: (u && w.owner !== u && items.filter((r) => r.owner === u && fits(w, r)).reduce((t, r) => t + r.qty, 0)) || undefined, told: alerts.some((a) => a.want === w.id && a.from === u) })).sort((a, b) => Number(b.mine) - Number(a.mine) || (a.at < b.at ? 1 : -1))); },
     async saveWants(l) { const u = me(); for (const x of l) { const i = wants.findIndex((w) => w.owner === u && normName(w.name) === normName(x.name) && (w.set || '') === (x.set || '') && (w.cn || '') === (x.cn || '')), w = { ...x, id: i < 0 ? uid() : wants[i].id, owner: u, finish: x.finish || 'any', min_cond: x.min_cond || 'DMG', at: now() } as const; if (i < 0) wants.push(w); else wants[i] = w; } },
     async deleteWant(id) { wants = wants.filter((w) => w.id !== id); },
     async have(id) { const u = me(); if (!alerts.some((a) => a.want === id && a.from === u)) alerts.push({ id: uid(), want: id, kind: 'have', from: u, at: now() }); },
     async alerts() {
       const u = me();
       for (const w of wants) if (w.owner === u) for (const r of items) if (r.owner !== u && open(r) && fits(w, r) && (!w.max_price || priced(r).price <= w.max_price) && !alerts.some((a) => a.want === w.id && a.item === r.id)) alerts.push({ id: uid(), want: w.id, kind: 'match', item: r.id, at: now() });
-      return copy(alerts.flatMap((a): Alert[] => { const w = wants.find((x) => x.id === a.want && x.owner === u); if (!w) return []; const r = items.find((x) => x.id === a.item), p = r && priced(r), o = r?.owner || a.from!; return [{ id: a.id, kind: a.kind, want_id: w.id, name: w.name, at: a.at, unseen: !seen.has(a.id), who: names[o], slug: stalls[o]?.open ? stalls[o].slug : undefined, stall: stalls[o]?.name, item: r?.id, card_id: r?.card_id || w.card_id, set: r?.set, cn: r?.cn, finish: r?.finish, cond: r?.cond, est: p?.est, price: p?.price, gone: r && !open(r) }]; }).reverse());
+      return copy(alerts.flatMap((a): Alert[] => { const w = wants.find((x) => x.id === a.want && x.owner === u); if (!w) return []; const r = items.find((x) => x.id === a.item), p = r && priced(r), o = r?.owner || a.from!; return [{ id: a.id, kind: a.kind, want_id: w.id, name: w.name, at: a.at, unseen: !seen.has(a.id), who: names[o], who_id: o, slug: stalls[o]?.open ? stalls[o].slug : undefined, stall: stalls[o]?.name, item: r?.id, card_id: r?.card_id || w.card_id, set: r?.set, cn: r?.cn, finish: r?.finish, cond: r?.cond, est: p?.est, price: p?.price, gone: r && !open(r) }]; }).reverse());
     },
     async seenAlerts() { alerts.forEach((a) => seen.add(a.id)); },
     async artFor(l) { try { return await scryfall.artFor(l); } catch { return new Map([...cards.values()].map((c) => [normName(c.n), c.i])); } },
-    row: async () => Object.entries(stalls).filter(([, s]) => s.open).map(([o, s]) => { const l = items.filter((r) => r.owner === o && r.qty > 0 && !r.hidden && !r.proxy).map(priced); return { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, owner: names[o], cards: l.reduce((t, r) => t + r.qty, 0), top: l.filter((r) => r.qty > (r.in_deck || 0) + (r.held || 0)).sort((a, b) => b.value - a.value).slice(0, 4).map((r) => r.card_id) }; }).sort((a, b) => b.cards - a.cards),
+    row: async () => Object.entries(stalls).filter(([, s]) => s.open).map(([o, s]) => { const l = items.filter((r) => r.owner === o && r.qty > 0 && !r.hidden).map(priced); return { banner: s.banner, slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, owner: names[o], cards: l.reduce((t, r) => t + r.qty, 0), top: l.filter((r) => r.qty > (r.in_deck || 0) + (r.held || 0)).sort((a, b) => b.value - a.value).slice(0, 4).map((r) => r.card_id) }; }).sort((a, b) => b.cards - a.cards),
     async stall(slug) {
       const e = Object.entries(stalls).find(([, s]) => s.slug === slug); if (!e) return null;
       const [o, s] = e, own = o === current(); if (!own && !s.open) return null;
-      return copy({ stall: { ...s, owner: names[o], owner_id: o, mine: own }, items: items.filter((r) => r.owner === o && r.qty > 0 && (own || !(r.hidden || r.proxy))).map(priced), dibs: claims.filter((k) => k.seller === o && k.status === 'held').map((k) => ({ item: k.item!, qty: k.qty, who: k.buyer_name })) });
+      return copy({ stall: { ...s, owner: names[o], owner_id: o, mine: own }, items: items.filter((r) => r.owner === o && r.qty > 0 && (own || !r.hidden)).map(priced), dibs: claims.filter((k) => k.seller === o && k.status === 'held').map((k) => ({ item: k.item!, qty: k.qty, who: k.buyer_name })) });
     },
     cards: async () => cards,
     me: async () => { const u = current(); return { name: (u && names[u]) || null, slug: (u && stalls[u]?.slug) || null }; },
     async saveName(n) { names[current()!] = n; },
-    async saveStall(f) { const u = me(); if (Object.entries(stalls).some(([o, s]) => o !== u && s.slug === f.slug)) throw new Error('That stall address is taken. Try another.'); stalls[u] = { ...f, imported_at: stalls[u]?.imported_at ?? null }; },
+    async saveStall(f) { const u = me(); if (Object.entries(stalls).some(([o, s]) => o !== u && s.slug === f.slug)) throw new Error('That stall address is taken. Try another.'); stalls[u] = { ...f, banner: f.banner === undefined ? stalls[u]?.banner : f.banner, imported_at: stalls[u]?.imported_at ?? null }; },
     async importItems(rows, keepSold) {
       const u = me(); let kept = 0; const seen = new Set<Row>();
       for (const x of rows) {
@@ -114,7 +120,7 @@ export function createDemoApi(current: () => string | null): MarketApi {
     },
     syncPrices: async () => ({ left: 0, stopped: 'Live Face to Face prices start once the backend is set up.' }),
     async setCondition(id, cond, n) { const r = mine(id); if (n >= r.qty) { r.cond = cond; return; } if (n > r.qty - held(id)) throw new Error("Copies with dibs on them can't be split off."); r.qty -= n; r.in_deck = Math.min(r.in_deck, r.qty); items.push({ ...r, id: uid(), cond, qty: n, in_deck: 0 }); },
-    async setItem(id, p) { const r = mine(id); if ('hidden' in p) r.hidden = p.hidden || undefined; if ('price_override' in p) r.override = p.price_override ?? undefined; },
+    async setItem(id, p) { const r = mine(id); if ('hidden' in p) r.hidden = p.hidden || undefined; if ('proxy' in p) { r.proxy = p.proxy || undefined; claims.filter((k) => k.item === id && k.status === 'held').forEach((k) => { k.card.proxy = r.proxy; }); } if ('price_override' in p) r.override = p.price_override ?? undefined; },
     async sell(id, q, buyer, price) { const r = mine(id), f = r.qty - held(id); if (q < 1 || q > f) throw new Error(`Only ${f} free to sell. Clear or sell the dibs first.`); claims.push(claim(r, null, buyer, q, price, 'sold')); r.qty -= q; r.in_deck = Math.min(r.in_deck, r.qty); },
     async dibs(want, note) {
       const u = me(); let placed = 0; const short: any[] = [];
@@ -126,8 +132,13 @@ export function createDemoApi(current: () => string | null): MarketApi {
       }
       return { placed, short };
     },
-    claims: async () => { const u = me(); return copy(claims.filter((k) => k.seller === u || k.buyer === u).map((k): Claim => { const r = items.find((x) => x.id === k.item); return { ...k, role: k.seller === u ? 'seller' : 'buyer', who: k.seller === u ? k.buyer_name || 'Someone' : names[k.seller], slug: stalls[k.seller]?.slug ?? null, area: stalls[k.seller]?.area, short: k.seller === u && k.status === 'held' && (!r || r.qty - r.in_deck < held(r.id)) }; }).sort((a, b) => (a.updated < b.updated ? 1 : -1))); },
+    claims: async () => { const u = me(); return copy(claims.filter((k) => k.seller === u || k.buyer === u).map((k): Claim => { const r = items.find((x) => x.id === k.item); return { ...k, role: k.seller === u ? 'seller' : 'buyer', who: k.seller === u ? k.buyer_name || 'Someone' : names[k.seller], who_id: k.seller === u ? k.buyer : k.seller, slug: stalls[k.seller]?.slug ?? null, area: stalls[k.seller]?.area, short: k.seller === u && k.status === 'held' && (!r || r.qty - r.in_deck < held(r.id)) }; }).sort((a, b) => (a.updated < b.updated ? 1 : -1))); },
     async setClaims(ids, s) { const u = me(); for (const k of claims) if (ids.includes(k.id)) { const r = items.find((x) => x.id === k.item); if (s === 'cancelled' ? k.buyer !== u || k.status !== 'held' : k.seller !== u) continue; if (s === 'sold' && r) { r.qty -= k.qty; r.in_deck = Math.min(r.in_deck, r.qty); } if (k.status === 'sold' && r) r.qty += k.qty; k.status = s === 'held' && !k.buyer ? 'cleared' : s; if (s === 'held') k.expires = soon(); k.updated = now(); } },
+    async setClaimPrice(id, price) { const k = claims.find((x) => x.id === id && x.seller === me()); if (!k) throw new Error('Those dibs are gone.'); const was = k.was ?? k.price; k.price = price; k.was = was === price ? undefined : was; k.est = false; },
+    async threads() { const u = me(), by = new Map<string, typeof talks>(); for (const t of talks) if (t.from === u || t.to === u) { const o = t.from === u ? t.to : t.from; by.set(o, [...(by.get(o) || []), t]); } return [...by].map(([id, l]) => { const x = l[l.length - 1]; return { id, who: names[id], slug: stalls[id]?.open ? stalls[id].slug : undefined, last: x.body, at: x.at, mine: x.from === u, unread: l.filter((t) => t.to === u && !t.read).length }; }).sort((a, b) => (a.at < b.at ? 1 : -1)); },
+    async messages(o) { const u = me(); if (!names[o] || o === u) throw new Error("That person isn't here any more."); return copy({ who: names[o], slug: stalls[o]?.open ? stalls[o].slug : undefined, list: talks.filter((t) => (t.from === u && t.to === o) || (t.from === o && t.to === u)).map((t, i): Message => ({ id: String(i), mine: t.from === u, body: t.body, at: t.at, about: t.about })) }); },
+    async send(o, body, about) { const u = me(); if (!body.trim()) throw new Error('Write something first.'); talks.push({ from: u, to: o, body: body.trim().slice(0, 1000), at: now(), about }); },
+    async readThread(o) { const u = me(); talks.forEach((t) => { if (t.from === o && t.to === u) t.read = true; }); },
     decks: async () => copy(decks.filter((d) => d.owner === me())),
     async saveDeck(d) { const u = me(); if (decks.some((x) => x.owner === u && x.id !== d.id && x.name === d.name)) throw new Error(`You already have a deck called ${d.name}.`); const x = decks.find((y) => y.id === d.id); if (x) Object.assign(x, d); else decks.push({ ...d, id: uid(), owner: u }); },
     async deleteDeck(id) { decks = decks.filter((d) => d.id !== id); },

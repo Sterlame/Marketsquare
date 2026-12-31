@@ -25,6 +25,7 @@ await S.saveDeck({ name: 'Brew', entries: readDeck('1 Smothering Tithe').entries
 let d = (await S.stall('rowan'))!; await S.saveInDeck(allocateDecks(d.items, await S.decks()).inDeck); assert.equal((await A.decks()).length, 0); ok('decks are private');
 t = Date.now(); d = (await anon.stall('rowan'))!; ok(`a visitor loads the stall: ${d.items.length} rows in ${Date.now() - t} ms`);
 assert.equal((await anon.row()).length, 1); await assert.rejects(anon.dibs([{ id: d.items[0].id, qty: 1 }], ''));
+await S.saveStall({ ...d.stall, banner: { id: d.items[0].card_id, name: 'X', artist: 'Y', y: 10 } }); assert.equal((await anon.row())[0].banner?.y, 10); await A.send(id(1), 'Hi', { card_id: d.items[0].card_id, name: 'X', set: 'a', cn: '1', finish: 'normal' }); assert.equal((await S.threads())[0].unread, 1); assert.equal((await S.messages(id(2))).list[0].body, 'Hi'); await S.readThread(id(2)); assert.equal((await S.threads())[0].unread, 0); await assert.rejects(anon.threads()); await S.setItem(d.items[0].id, { proxy: true }); assert.equal((await anon.stall('rowan'))!.items.find((i) => i.id === d.items[0].id)!.proxy, true); await S.setItem(d.items[0].id, { proxy: false }); ok('banner, messages and proxy tag over the API');
 const g = d.items.find((i) => i.name === 'Gamble')!, lt = d.items.find((i) => i.name === 'Land Tax')!;
 assert(d.items.some((i) => i.name === 'Smothering Tithe' && i.in_deck === 1));
 assert.equal((await A.dibs([{ id: g.id, qty: 1 }], 'hi')).placed, 1);

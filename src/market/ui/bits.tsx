@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Minus, Plus, X } from 'lucide-react';
+import { Minus, Pencil, Plus, X } from 'lucide-react';
 import type { Card, Cond, Finish } from '../lib/card';
-import type { MarketApi } from '../api/types';
+import type { About, BannerArt, MarketApi } from '../api/types';
 import { Icon, type IconName } from './Icons';
 
 export interface MarketUser { id: string }
-export interface Ctx { api: MarketApi; user: MarketUser | null; me: { name: string | null; slug: string | null }; path: string; go: (to: string) => void; signIn: () => void; toast: (t: string) => void; refreshMe: () => Promise<void> }
+export interface Ctx { api: MarketApi; user: MarketUser | null; me: { name: string | null; slug: string | null }; path: string; go: (to: string) => void; signIn: () => void; toast: (t: string) => void; /** Open a conversation, optionally about a card. */ dm: (person: string, about?: About) => void; /** Refresh the badges. */ poke: () => void; refreshMe: () => Promise<void> }
 export const MarketCtx = createContext<Ctx>(null as any);
 export const useMarket = () => useContext(MarketCtx);
 
@@ -45,8 +45,9 @@ export function Art({ id, card, name, back, tiny }: { id: string; card?: Card; n
     {id && <Img src={imgUrl(id, tiny ? 'small' : 'normal', back ? 'back' : 'front')} />}
   </span>;
 }
-export const Banner = ({ id }: { id?: string }) => <div className="gg-banner">{id && <Img src={imgUrl(id, 'art_crop')} lazy={false} />}</div>;
-export const CondTag = ({ c }: { c: Cond }) => <span className={'gg-tag ' + c} title={COND[c]}>{c}</span>;
+export const Banner = ({ id, art, lazy = false }: { id?: string; art?: BannerArt | null; lazy?: boolean }) => <div className="gg-banner" style={art ? { ['--y' as any]: art.y + '%' } : undefined}>{(art?.id || id) && <Img src={imgUrl(art?.id || id!, 'art_crop')} lazy={lazy} />}</div>;
+/** Condition, and the proxy tag wherever a proxy is shown. */
+export const CondTag = ({ c, proxy }: { c: Cond; proxy?: boolean }) => <><span className={'gg-tag ' + c} title={COND[c]}>{c}</span>{proxy && <> <span className="gg-tag proxy" title="Not a real copy">Proxy</span></>}</>;
 
 export function Sheet({ title, onClose, children, foot, wide }: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
   const d = useRef<HTMLDialogElement>(null);
@@ -60,6 +61,21 @@ export function Sheet({ title, onClose, children, foot, wide }: { title: string;
 export const Stepper = ({ n, min = 0, max, set, label }: { n: number; min?: number; max: number; set: (n: number) => void; label: string }) => <span className="gg-step"><button type="button" className="gg-pick" disabled={n <= min} onClick={() => set(n - 1)} aria-label={`One fewer ${label}`}><Minus size={18} /></button><output className="gg-num">{n}</output><button type="button" className="gg-pick" disabled={n >= max} onClick={() => set(n + 1)} aria-label={`One more ${label}`}><Plus size={18} /></button></span>;
 export const Empty = ({ title, children, action, icon = 'lantern' }: { title: string; children?: ReactNode; action?: ReactNode; icon?: IconName }) => <div className="gg-empty"><Icon name={icon} size={60} /><h2>{title}</h2><p className="gg-dim">{children}</p>{action}</div>;
 export const Field = ({ label, children }: { label: string; children: ReactNode }) => <label className="gg-field"><span>{label}</span>{children}</label>;
+
+/** Set one price by hand. save gets null for "follow Face to Face". */
+export function PriceSheet({ title, sub, now, face = 0, reset, note, close, save }: { title: string; sub?: ReactNode; now?: number; face?: number; reset?: string; note?: string; close: () => void; save: (v: number | null) => unknown }) {
+  const [v, set] = useState(now != null ? String(now) : ''), n = Number(v), ok = v.trim() !== '' && n >= 0 && n < 1e6, box = useRef<HTMLInputElement>(null);
+  useEffect(() => { box.current?.focus(); box.current?.select(); }, []);
+  return <Sheet title="Set the price" onClose={close} foot={<><button className="gg-btn main" disabled={!ok} onClick={() => save(Math.round(n * 100) / 100)}>{ok ? `Save ${money(n)}` : 'Save'}</button></>}>
+    <div><b>{title}</b>{sub && <div className="gg-dim gg-small">{sub}</div>}</div>
+    <form onSubmit={(e) => { e.preventDefault(); if (ok) save(Math.round(n * 100) / 100); }}><Field label="Price each, CAD"><input ref={box} type="number" min="0" step="0.01" inputMode="decimal" value={v} onChange={(e) => set(e.target.value)} /></Field></form>
+    {face > 0 && <div className="gg-stack"><p className="gg-dim gg-num">Market value {cad(face)}</p><div className="gg-chips">{[100, 90, 80, 70, 60].map((p) => <button key={p} type="button" className="gg-chip gg-num" aria-pressed={ok && Math.abs(n - Math.round(face * p) / 100) < 0.005} onClick={() => set((Math.round(face * p) / 100).toFixed(2))}>{p}%</button>)}</div></div>}
+    {reset && <button type="button" className="gg-btn" onClick={() => save(null)}>{reset}</button>}
+    {note && <p className="gg-dim gg-small">{note}</p>}
+  </Sheet>;
+}
+/** A price you can tap to change. */
+export const PriceButton = ({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) => <button type="button" className="gg-pbtn" aria-label={label} onClick={onClick}>{children}<Pencil size={13} aria-hidden="true" /></button>;
 
 /** Load something, with a reload that keeps the old data on screen. */
 export function useLoad<T>(f: () => Promise<T>, deps: unknown[]) {

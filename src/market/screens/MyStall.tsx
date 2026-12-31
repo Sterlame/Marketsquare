@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { MessageSquare } from 'lucide-react';
 import type { Claim, Deck, StallForm } from '../api/types';
 import { allocateDecks, deckText, readCollection, readDeck, type ImportRow } from '../lib/files';
 import type { Cond } from '../lib/card';
-import { cad, COND, CONDS, Empty, Field, Loading, NeedLogin, Sheet, Stepper, day, errText, money, plural, printing, useBusy, useLoad, useMarket } from '../ui/bits';
+import { cad, COND, CONDS, Empty, Field, Loading, NeedLogin, PriceSheet, Sheet, Stepper, day, errText, money, plural, printing, useBusy, useLoad, useMarket } from '../ui/bits';
 import { CardBrowser, toEntries, type StallEntry } from '../ui/CardBrowser';
-import { CardFacts, ListRow, Slot } from './Stall';
+import { CardFacts, ListRow, Slot, aboutItem } from './Stall';
+import { BannerEditor, formOf } from '../ui/BannerEditor';
 import { ClaimRow, claimSum } from './MyDibs';
 import { Crest, CrestEditor, randomCrest } from '../ui/Crest';
 import { normName } from '../lib/files';
 
 type Load = { d: NonNullable<Awaited<ReturnType<ReturnType<typeof useMarket>['api']['stall']>>>; cards: Awaited<ReturnType<ReturnType<typeof useMarket>['api']['cards']>>; decks: Deck[]; claims: Claim[] };
-type P = { data: Load; entries: StallEntry[]; decksFor: Record<string, string[]>; reload: () => Promise<void> };
+type P = { data: Load; entries: StallEntry[]; decksFor: Record<string, string[]>; reload: () => Promise<void>; patch: (f: (d: Load) => Load) => void };
 const TABS = [['dibs', 'Dibs'], ['cards', 'Cards'], ['decks', 'Decks'], ['log', 'Log'], ['setup', 'Setup']] as const;
 
 /** Fetches missing card details while My stall is open, on any tab. A phone may drop a slow answer the sheet still finishes, so it waits and carries on. */
@@ -52,7 +54,7 @@ export function MyStall({ tab, dibs }: { tab: string; dibs: number }) {
   if (!user) return <NeedLogin>Your stall, your decks and your log are private to your account.</NeedLogin>;
   if (!me.slug) return <div className="gg-wrap gg-narrow"><section className="gg-block"><h1 className="gg-title" style={{ marginBottom: 6 }}>Open a stall</h1><p className="gg-dim" style={{ marginBottom: 18 }}>Pick a name and colours. You'll add your collection next, and nobody sees it until you open.</p><StallSettings /></section></div>;
   if (!l.data) return <Loading error={l.error} retry={l.reload} what="Loading your stall" />;
-  const p: P = { data: l.data, entries, decksFor, reload: l.reload }, held = l.data.claims.filter((k) => k.status === 'held').length;
+  const p: P = { data: l.data, entries, decksFor, reload: l.reload, patch: (f) => l.patch((d) => d && f(d)) }, held = l.data.claims.filter((k) => k.status === 'held').length;
   const at = TABS.some((t) => t[0] === tab) ? tab : l.data.d.items.length ? 'dibs' : 'setup';
   return <div className="gg-wrap">
     <div className="gg-row" style={{ gap: 14, padding: '24px 0 10px' }}><Crest crest={l.data.d.stall.crest} /><div><h1 className="gg-title" style={{ fontSize: 27 }}>{l.data.d.stall.name}</h1><button className="gg-link gg-dim gg-small" onClick={() => go('/s/' + l.data!.d.stall.slug)}>See it as shoppers do</button></div></div>
@@ -65,7 +67,7 @@ export function MyStall({ tab, dibs }: { tab: string; dibs: number }) {
 }
 
 function Dibs({ data, reload }: P) {
-  const { api, go, toast } = useMarket(), { busy, run } = useBusy();
+  const { api, go, toast, dm } = useMarket(), { busy, run } = useBusy(), [price, setPrice] = useState<Claim | null>(null), slug = data.d.stall.slug;
   const held = data.claims.filter((k) => k.status === 'held'), by = new Map<string, Claim[]>();
   held.forEach((k) => by.set(k.who, [...(by.get(k.who) || []), k]));
   const set = (ids: string[], s: 'held' | 'sold' | 'cleared', ok: string) => run(async () => { await api.setClaims(ids, s); await reload(); }, ok);
@@ -73,18 +75,31 @@ function Dibs({ data, reload }: P) {
   return <div className="gg-narrow">{[...by].map(([who, l]) => <section className="gg-block" key={who}>
     <div className="gg-row gg-between"><h2>{who}</h2><b className="gg-price gg-num">{claimSum(l)}</b></div><p className="gg-num gg-dim" style={{ marginTop: 2 }}>{plural(l.reduce((t, k) => t + k.qty, 0), 'card')} to pull</p>
     {[...new Set(l.map((k) => k.note).filter(Boolean))].map((n) => <p key={n} className="gg-dim">“{n}”</p>)}
-    <div className="gg-row" style={{ margin: '12px 0' }}><button className="gg-btn sm main" disabled={busy} onClick={() => set(l.map((k) => k.id), 'sold', `${plural(l.length, 'sale')} logged`)}>All sold</button><button className="gg-btn sm" onClick={async () => { try { await navigator.clipboard.writeText(`${who}: ${claimSum(l)} CAD\n` + [...l].sort((a, b) => a.card.name.localeCompare(b.card.name)).map((k) => `${k.qty} ${k.card.name} (${printing(k.card)}, ${k.card.cond}) ${cad(k.price * k.qty)}`).join('\n')); toast('Pull list copied'); } catch { toast("Your browser wouldn't let the list be copied."); } }}>Copy pull list</button></div>
-    {l.map((k) => <ClaimRow key={k.id} k={k} sub={<div className="gg-small gg-dim">Held until {day(k.expires)}{k.short && <div className="gg-bad">You also need this for a deck, or don't have enough copies.</div>}</div>}><button className="gg-btn sm main" disabled={busy} onClick={() => set([k.id], 'sold', 'Sold')}>Sold</button><button className="gg-btn sm" disabled={busy} onClick={() => set([k.id], 'cleared', 'Dibs cleared. Back on the market.')}>Clear dibs</button><button className="gg-btn sm quiet" disabled={busy} onClick={() => set([k.id], 'held', 'Held for another 14 days')}>+14 days</button></ClaimRow>)}
-  </section>)}</div>;
+    <div className="gg-row" style={{ margin: '12px 0' }}><button className="gg-btn sm main" disabled={busy} onClick={() => set(l.map((k) => k.id), 'sold', `${plural(l.length, 'sale')} logged`)}>All sold</button><button className="gg-btn sm" onClick={async () => { try { await navigator.clipboard.writeText(`${who}: ${claimSum(l)} CAD\n` + [...l].sort((a, b) => a.card.name.localeCompare(b.card.name)).map((k) => `${k.qty} ${k.card.name} (${printing(k.card)}, ${k.card.cond}) ${cad(k.price * k.qty)}`).join('\n')); toast('Pull list copied'); } catch { toast("Your browser wouldn't let the list be copied."); } }}>Copy pull list</button>{l[0].who_id && <button className="gg-btn sm" onClick={() => dm(l[0].who_id!)}><MessageSquare size={16} />Message {who}</button>}</div>
+    {l.map((k) => <ClaimRow key={k.id} k={k} onPrice={() => setPrice(k)} sub={<div className="gg-small gg-dim">Held until {day(k.expires)}{k.short && <div className="gg-bad">You also need this for a deck, or don't have enough copies.</div>}</div>}><button className="gg-btn sm main" disabled={busy} onClick={() => set([k.id], 'sold', 'Sold')}>Sold</button><button className="gg-btn sm" disabled={busy} onClick={() => set([k.id], 'cleared', 'Dibs cleared. Back on the market.')}>Clear dibs</button><button className="gg-btn sm quiet" disabled={busy} onClick={() => set([k.id], 'held', 'Held for another 14 days')}>+14 days</button>{k.who_id && <button className="gg-btn sm quiet" onClick={() => dm(k.who_id!, aboutItem({ ...k.card, id: k.item }, slug))}>Message about this</button>}</ClaimRow>)}
+  </section>)}{price && <ClaimPrice k={price} close={() => setPrice(null)} reload={reload} />}</div>;
 }
 
-function Cards({ data, entries, decksFor, reload }: P) {
+/** The buyer sees the new price, with the old one beside it. */
+function ClaimPrice({ k, close, reload }: { k: Claim; close: () => void; reload: () => Promise<void> }) {
+  const { api } = useMarket(), { run } = useBusy();
+  return <PriceSheet title={k.card.name} sub={`${printing(k.card)}, for ${k.who}`} now={k.price} note={k.status === 'held' ? `${k.who} sees the new price and what it was before.` : 'This changes your sales log.'} close={close} save={async (v) => { close(); if (v != null) await run(async () => { await api.setClaimPrice(k.id, v); await reload(); }, 'Price changed'); }} />;
+}
+
+function Cards({ data, entries, decksFor, reload, patch }: P) {
+  const { api, toast } = useMarket(), [price, setPrice] = useState<StallEntry | null>(null), pct = data.d.stall.pct;
+  // Show the new price straight away and save it behind the scenes, so pricing a pile of cards stays quick.
+  const save = async (e: StallEntry, v: number | null) => {
+    setPrice(null); patch((x) => ({ ...x, d: { ...x.d, items: x.d.items.map((i) => (i.id === e.r.id ? { ...i, override: v ?? undefined, price: v ?? Math.round(i.value * pct) / 100 } : i)) } }));
+    try { await api.setItem(e.r.id, { price_override: v }); toast(v == null ? 'Back to the stall price' : `${e.c.n.split(' // ')[0]} is now ${money(v)}`); } catch (x) { toast(errText(x)); reload(); }
+  };
   const { go } = useMarket(), [id, setId] = useState<string | null>(null), cur = entries.find((e) => e.r.id === id);
   if (!entries.length) return <Empty icon="chest" title="No cards yet" action={<button className="gg-btn main" onClick={() => go('/mine/setup')}>Add my collection</button>}>Your ManaBox export goes in under Setup.</Empty>;
-  return <><CardBrowser side entries={entries} total tile={(e) => <Slot key={e.r.id} e={e} open={() => setId(e.r.id)}>{flag(e)}</Slot>} row={(e) => <ListRow key={e.r.id} e={e} open={() => setId(e.r.id)}>{flag(e)}</ListRow>} />
+  return <><CardBrowser side entries={entries} total tile={(e) => <Slot key={e.r.id} e={e} open={() => setId(e.r.id)} onPrice={() => setPrice(e)}>{flag(e)}</Slot>} row={(e) => <ListRow key={e.r.id} e={e} open={() => setId(e.r.id)} onPrice={() => setPrice(e)}>{flag(e)}</ListRow>} />
+    {price && <PriceSheet title={price.c.n} sub={`${printing(price.r)}, ${price.r.cond}`} now={price.r.price || undefined} face={price.r.value} reset={price.r.override != null ? (price.r.proxy ? 'Clear the price' : `Follow Face to Face (${pct}%, ${money(price.r.value * pct / 100)})`) : undefined} note={price.r.held ? 'Dibs already called keep their price. Change those under Dibs.' : undefined} close={() => setPrice(null)} save={(v) => save(price, v)} />}
     {cur && <Manage key={cur.r.id} e={cur} pct={data.d.stall.pct} decks={decksFor[cur.r.id] || []} close={() => setId(null)} reload={reload} />}</>;
 }
-const flag = (e: StallEntry) => (e.r.hidden || e.r.proxy) && <span className="gg-tag">{e.r.proxy ? 'Proxy' : 'Hidden'}</span>;
+const flag = (e: StallEntry) => e.r.hidden && <span className="gg-tag">Hidden</span>;
 function Manage({ e, pct, decks, close, reload }: { e: StallEntry; pct: number; decks: string[]; close: () => void; reload: () => Promise<void> }) {
   const { api } = useMarket(), { busy, run } = useBusy(), { r } = e, spare = r.qty - (r.held || 0);
   const [cond, setCond] = useState<Cond>(r.cond), [count, setCount] = useState(r.qty), [price, setPrice] = useState(r.override != null ? String(r.override) : ''), [selling, setSelling] = useState(false), [q, setQ] = useState(1), [who, setWho] = useState(''), [at, setAt] = useState(String(r.price));
@@ -92,10 +107,10 @@ function Manage({ e, pct, decks, close, reload }: { e: StallEntry; pct: number; 
   return <Sheet wide title={e.c.n} onClose={close}>
     <CardFacts e={e} own>
     {decks.length > 0 && <p><b>In deck:</b> {decks.join(', ')}. Shoppers only see "In deck".</p>}
-    {r.proxy && <div className="gg-note">ManaBox has this marked as a proxy, so it's never listed for shoppers.</div>}
     <section className="gg-panel gg-stack"><h3>Condition</h3><div className="gg-chips">{CONDS.map((c) => <button key={c} className="gg-chip" aria-pressed={cond === c} title={COND[c]} onClick={() => setCond(c)}>{c}</button>)}</div>
       {cond !== r.cond && <div className="gg-row">{r.qty > 1 && <><Stepper n={count} min={1} max={r.qty} set={setCount} label="copies" /><span>of {r.qty}</span></>}<button className="gg-btn main sm" disabled={busy} onClick={() => go(() => api.setCondition(r.id, cond, count), 'Condition saved', count < r.qty)}>Mark as {cond}</button></div>}</section>
-    <section className="gg-panel gg-stack"><h3>Your price</h3><div className="gg-row" style={{ flexWrap: 'nowrap' }}><input className="gg-grow" type="number" min="0" step="0.01" inputMode="decimal" aria-label="Your price in CAD" value={price} onChange={(x) => setPrice(x.target.value)} placeholder={`${(r.value * pct / 100).toFixed(2)} (${pct}% of Face to Face)`} /><button className="gg-btn sm" disabled={busy} onClick={() => go(() => api.setItem(r.id, { price_override: price === '' ? null : Number(price) }), price === '' ? 'Back to the stall price' : 'Price saved')}>Save</button></div><p className="gg-dim gg-small">Leave it empty to follow Face to Face.</p></section>
+    <section className="gg-panel gg-stack"><h3>Your price</h3><div className="gg-row" style={{ flexWrap: 'nowrap' }}><input className="gg-grow" type="number" min="0" step="0.01" inputMode="decimal" aria-label="Your price in CAD" value={price} onChange={(x) => setPrice(x.target.value)} placeholder={r.proxy ? 'Set a price' : `${(r.value * pct / 100).toFixed(2)} (${pct}% of Face to Face)`} /><button className="gg-btn sm" disabled={busy} onClick={() => go(() => api.setItem(r.id, { price_override: price === '' ? null : Number(price) }), price === '' ? 'Back to the stall price' : 'Price saved')}>Save</button></div><p className="gg-dim gg-small">{r.proxy ? 'Leave it empty and shoppers see "Ask for price".' : 'Leave it empty to follow Face to Face.'}</p></section>
+    <label className="gg-check"><input type="checkbox" checked={!!r.proxy} disabled={busy} onChange={(x) => { const on = x.target.checked; go(() => api.setItem(r.id, { proxy: on }), on ? 'Tagged as a proxy' : 'Proxy tag removed'); }} /><span><b>This is a proxy</b><br /><span className="gg-dim">Shoppers see a Proxy tag on it everywhere, and you set the price yourself.</span></span></label>
     {!selling ? <div className="gg-row"><button className="gg-btn" disabled={spare < 1} onClick={() => setSelling(true)}>Mark as sold</button><button className="gg-btn" disabled={busy} onClick={() => go(() => api.setItem(r.id, { hidden: !r.hidden }), r.hidden ? 'Back on display' : 'Hidden from shoppers')}>{r.hidden ? 'Show to shoppers' : 'Hide from shoppers'}</button></div> :
       <section className="gg-panel gg-stack"><h3>Mark as sold</h3>{spare > 1 && <Stepper n={q} min={1} max={spare} set={setQ} label="sold" />}<div className="gg-cols"><Field label="Price each, CAD"><input type="number" min="0" step="0.01" inputMode="decimal" value={at} onChange={(x) => setAt(x.target.value)} /></Field><Field label="Sold to (optional)"><input value={who} maxLength={30} onChange={(x) => setWho(x.target.value)} /></Field></div><div className="gg-row"><button className="gg-btn main" disabled={busy} onClick={() => go(() => api.sell(r.id, q, who, Number(at) || 0), 'Sold and logged', true)}>Log sale</button><button className="gg-btn quiet" onClick={() => setSelling(false)}>Never mind</button></div></section>}
     </CardFacts>
@@ -125,14 +140,13 @@ function DeckForm({ deck, close, reload }: { deck: Partial<Deck>; close: () => v
 }
 
 function Log({ data, reload }: P) {
-  const { api, go } = useMarket(), { busy, run } = useBusy(), [q, setQ] = useState('');
+  const { api, go } = useMarket(), { busy, run } = useBusy(), [q, setQ] = useState(''), [price, setPrice] = useState<Claim | null>(null);
   const l = data.claims.filter((k) => (k.status === 'sold' || k.status === 'traded') && (k.card.name + ' ' + k.who).toLowerCase().includes(q.toLowerCase())), sold = l.filter((k) => k.status === 'sold');
   if (!l.length && !q) return <Empty icon="chest" title="Nothing sold yet">Cards you mark as sold or trade away leave the market and are kept here.</Empty>;
   return <div className="gg-narrow"><section className="gg-block"><h2>Sales log</h2><p className="gg-num" style={{ margin: '4px 0 12px' }}><b>{plural(sold.reduce((t, k) => t + k.qty, 0), 'card')} sold for {claimSum(sold)} CAD</b>{l.length > sold.length && `, ${plural(l.length - sold.length, 'card')} traded`}</p><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Card or person" aria-label="Search the log" style={{ marginBottom: 12 }} />
-    {l.map((k) => <ClaimRow key={k.id} k={k} sub={<div className="gg-small"><b>{k.status === 'sold' ? 'Sold' : 'Traded'}</b> to {k.who}, {day(k.updated)}</div>}>{k.status === 'sold' ? <button className="gg-btn sm" disabled={busy} onClick={() => run(async () => { await api.setClaims([k.id], 'held'); await reload(); }, 'Sale undone')}>Undo sale</button> : <button className="gg-btn sm" onClick={() => go('/trades')}>See trades</button>}</ClaimRow>)}</section></div>;
+    {l.map((k) => <ClaimRow key={k.id} k={k} onPrice={k.status === 'sold' ? () => setPrice(k) : undefined} sub={<div className="gg-small"><b>{k.status === 'sold' ? 'Sold' : 'Traded'}</b> to {k.who}, {day(k.updated)}</div>}>{k.status === 'sold' ? <button className="gg-btn sm" disabled={busy} onClick={() => run(async () => { await api.setClaims([k.id], 'held'); await reload(); }, 'Sale undone')}>Undo sale</button> : <button className="gg-btn sm" onClick={() => go('/trades')}>See trades</button>}</ClaimRow>)}</section>{price && <ClaimPrice k={price} close={() => setPrice(null)} reload={reload} />}</div>;
 }
 
-const formOf = (s: StallForm): StallForm => ({ name: s.name, slug: s.slug, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, open: s.open });
 function StallSettings({ data, reload }: Partial<P>) {
   const { api, me, refreshMe, go } = useMarket(), { busy, run } = useBusy(), s = data?.d.stall;
   const slugify = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
@@ -149,7 +163,8 @@ function StallSettings({ data, reload }: Partial<P>) {
   </form>{design && <CrestEditor value={f.crest} name={f.name} close={() => setDesign(false)} save={(crest) => { setDesign(false); if (s) { run(async () => { await api.saveStall({ ...formOf(s), crest }); await reload!(); }, 'Crest saved'); } up({ crest }); }} />}</>;
 }
 
-function Setup({ data, reload }: P) {
+function Setup({ data, entries, reload }: P) {
+  const [art, setArt] = useState(false);
   const { api, toast } = useMarket(), s = data.d.stall, { busy, run } = useBusy();
   const [file, setFile] = useState<{ rows: ImportRow[]; bad: string[]; skip: Set<string> } | null>(null), [msg, setMsg] = useState<{ t: string; err?: boolean; list?: string[] } | null>(null), [work, setWork] = useState(''), [keep, setKeep] = useState(true), [pricing, setPricing] = useState(''), stop = useRef(false);
   useEffect(() => () => { stop.current = true; }, []);
@@ -177,13 +192,13 @@ function Setup({ data, reload }: P) {
       {!work && <Field label="ManaBox CSV"><input type="file" accept=".csv,text/*" onChange={(e) => read(e.target.files?.[0])} /></Field>}
       {file && !work && <div className="gg-panel gg-stack"><h3>{plural(file.rows.reduce((t, r) => t + r.qty, 0), 'card')} in this file</h3>
         {binders.length > 1 && <div className="gg-stack"><p>Which binders go on your stall?</p>{binders.map(([b, n]) => <label className="gg-check" key={b}><input type="checkbox" checked={!file.skip.has(b)} onChange={() => { const k = new Set(file.skip); if (!k.delete(b)) k.add(b); setFile({ ...file, skip: k }); }} /><span><b>{b || 'No binder'}</b> <span className="gg-dim gg-num">{plural(n, 'card')}</span></span></label>)}</div>}
-        {file.rows.some((r) => r.proxy) && <p className="gg-dim">{plural(file.rows.filter((r) => r.proxy).reduce((t, r) => t + r.qty, 0), 'proxy', 'proxies')} will be kept out of the shop.</p>}
+        {file.rows.some((r) => r.proxy) && <p className="gg-dim">{plural(file.rows.filter((r) => r.proxy).reduce((t, r) => t + r.qty, 0), 'proxy', 'proxies')} will be listed with a Proxy tag. Hide any you don't want on show.</p>}
         {data.claims.some((k) => k.status === 'sold' || k.status === 'traded') && <label className="gg-check"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /><span><b>Keep cards I've sold or traded off the market</b><br /><span className="gg-dim">In case you haven't removed them in ManaBox yet.</span></span></label>}
         <div className="gg-row"><button className="gg-btn main" onClick={load}>{s.imported_at ? 'Update my stall' : 'Add to my stall'}</button><button className="gg-btn quiet" onClick={() => setFile(null)}>Cancel</button></div></div>}
       {work && <div className="gg-panel" role="status"><b>{work}</b><progress style={{ marginTop: 10 }} aria-label="Working" /></div>}
       {msg && <div className={'gg-note' + (msg.err ? ' err' : '')} role="status">{msg.t}{!!msg.list?.length && <details><summary>{plural(msg.list.length, 'row')} skipped</summary>{msg.list.slice(0, 200).join(', ')}</details>}</div>}
     </section>
     {data.d.items.length > 0 && <section className="gg-block gg-stack"><h2>Prices</h2><p className="gg-num">{[...keys].filter((k) => checked.has(k)).length.toLocaleString('en-CA')} of {keys.size.toLocaleString('en-CA')} printings checked at Face to Face.</p><progress max={keys.size || 1} value={[...keys].filter((k) => checked.has(k)).length} aria-label="Printings checked" /><p className="gg-dim">Dearest cards go first, and each one is checked again every two weeks. Until then you'll see an estimate, marked with ~.</p><div className="gg-row"><button className="gg-btn" onClick={prices}>{pricing ? 'Stop' : 'Check prices now'}</button><span role="status" className="gg-num">{pricing}</span></div></section>}
-    <section className="gg-block gg-stack"><h2>Stall</h2>{s.open && <div className="gg-row"><button className="gg-btn" disabled={busy} onClick={() => run(() => navigator.clipboard.writeText(link), 'Link copied')}>Copy link to my stall</button></div>}<StallSettings data={data} reload={reload} /></section>
+    <section className="gg-block gg-stack"><h2>Stall</h2>{s.open && <div className="gg-row"><button className="gg-btn" disabled={busy} onClick={() => run(() => navigator.clipboard.writeText(link), 'Link copied')}>Copy link to my stall</button></div>}<div className="gg-row"><button className="gg-btn" onClick={() => setArt(true)}>Edit banner</button></div>{art && <BannerEditor stall={s} entries={entries} close={() => setArt(false)} saved={reload} />}<StallSettings data={data} reload={reload} /></section>
   </div>;
 }

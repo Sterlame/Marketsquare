@@ -222,7 +222,8 @@ var Market = (() => {
       return changed;
     }
   };
-  var FLAGS = ["signed", "altered", "misprint", "proxy", "hidden"];
+  var FLAGS = ["signed", "altered", "misprint", "proxy", "hidden", "flip"];
+  var SAME = ["card_id", "finish", "src", "lang", "signed", "altered", "misprint", "proxy", "flip"];
   var packItems = (id, l) => {
     const s = {};
     return { id, i: l.map((r) => {
@@ -231,7 +232,7 @@ var Market = (() => {
       return [r.id, r.card_id, r.name, r.set, r.cn, r.rarity, FINISHES.indexOf(r.finish), CONDS.indexOf(r.cond), CONDS.indexOf(r.src), r.lang, FLAGS.reduce((n, f, i) => n + (r[f] ? 1 << i : 0), 0), r.qty, r.in_deck, (_a = r.override) != null ? _a : "", r.added, r.since, r.variant];
     }), s };
   };
-  var openItems = (p) => p ? p.i.map((a) => ({ id: a[0], card_id: a[1], name: a[2], set: a[3], set_name: p.s[a[3]] || "", cn: a[4], rarity: a[5], finish: FINISHES[a[6]], cond: CONDS[a[7]], src: CONDS[a[8]], lang: a[9], signed: !!(a[10] & 1), altered: !!(a[10] & 2), misprint: !!(a[10] & 4), proxy: !!(a[10] & 8), hidden: !!(a[10] & 16), qty: a[11], in_deck: a[12], override: a[13] === "" ? null : a[13], added: a[14], since: a[15], variant: a[16] })) : [];
+  var openItems = (p) => p ? p.i.map((a) => ({ id: a[0], card_id: a[1], name: a[2], set: a[3], set_name: p.s[a[3]] || "", cn: a[4], rarity: a[5], finish: FINISHES[a[6]], cond: CONDS[a[7]], src: CONDS[a[8]], lang: a[9], signed: !!(a[10] & 1), altered: !!(a[10] & 2), misprint: !!(a[10] & 4), proxy: !!(a[10] & 8), hidden: !!(a[10] & 16), flip: !!(a[10] & 32), qty: a[11], in_deck: a[12], override: a[13] === "" ? null : a[13], added: a[14], since: a[15], variant: a[16] })) : [];
   var Db = class {
     constructor() {
       this.open = {};
@@ -282,6 +283,12 @@ var Market = (() => {
         return `${(_a = this.people.get(r.from)) == null ? void 0 : _a.name}`;
       });
     }
+    get talks() {
+      return this.table("Messages", (r) => {
+        var _a, _b;
+        return `${(_a = this.people.get(r.a)) == null ? void 0 : _a.name} and ${(_b = this.people.get(r.b)) == null ? void 0 : _b.name}`;
+      });
+    }
     get packs() {
       return this.table("Card details", (r) => `${r.cards.length} cards`);
     }
@@ -326,21 +333,25 @@ var Market = (() => {
       this.heldBy = null;
     }
     priced(r, s) {
-      var _a;
+      var _a, _b;
+      if (r.proxy) return { value: 0, est: false, price: (_a = r.override) != null ? _a : 0, checked: false };
       const k = this.known(r.card_id), p = k && k[1 + FINISHES.indexOf(r.finish)], u = k && k[0];
       const v = conditionValue(p ? p[0] : 0, p ? p[1] : 0, u ? usdOf({ u }, r.finish) : 0, this.rate, r.cond);
-      return { value: v.value, est: v.est, price: (_a = r.override) != null ? _a : cents(v.value * s.pct / 100), checked: !!p, handle: p && p[0] ? p[2] || productHandle(r) : void 0 };
+      return { value: v.value, est: v.est, price: (_b = r.override) != null ? _b : cents(v.value * s.pct / 100), checked: !!p, handle: p && p[0] ? p[2] || productHandle(r) : void 0 };
     }
+    /** Messages have their own version, so a chat doesn't make everyone's browser fetch the stalls again. */
     save() {
-      let c = false;
-      for (const t of Object.values(this.open)) c = t.save() || c;
-      if (c) {
-        SpreadsheetApp.flush();
-        bump();
+      let c = false, m = false;
+      for (const [k, t] of Object.entries(this.open)) if (t.save()) {
+        if (k === "Messages") m = true;
+        else c = true;
       }
+      if (c || m) SpreadsheetApp.flush();
+      if (c) bump();
+      if (m) bump("TREV");
     }
   };
-  var bump = () => props().setProperty("REV", uid(10));
+  var bump = (k = "REV") => props().setProperty(k, uid(10));
   var book = () => SpreadsheetApp.getActive() || SpreadsheetApp.openById(props().getProperty("SHEET"));
   var locked = (f) => {
     const l = LockService.getScriptLock();
@@ -369,16 +380,16 @@ var Market = (() => {
     const r = db.people.get(p[0]);
     return r && r.v === Number(p[1]) ? r : null;
   }
-  var tooMany = (key, max) => {
+  var tooMany = (key, max, say2 = "Too many tries. Wait 10 minutes, then try again.") => {
     const c = CacheService.getScriptCache(), n = Number(c.get(key) || 0);
-    if (n >= max) no("Too many tries. Wait 10 minutes, then try again.");
+    if (n >= max) no(say2);
     return () => c.put(key, String(n + 1), 600);
   };
   var goodKey = (k) => /^[0-9a-f]{64}$/.test(String(k)) ? String(k) : no("That password didn’t come through. Try again.");
   var byName = (db, n) => db.people.list.find((p) => normName(p.name) === normName(String(n != null ? n : "")));
   var stallOf = (db, me) => db.stalls.get(me.id) || no("Set up your stall first.");
   var mine = (db, me, id) => db.items(me.id).find((r) => r.id === id) || no("That card isn’t in your stall.");
-  var snap = (r) => ({ card_id: r.card_id, name: r.name, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond });
+  var snap = (r) => ({ card_id: r.card_id, name: r.name, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond, proxy: r.proxy || void 0 });
   var take = (r, n) => {
     r.qty = Math.max(0, r.qty - n);
     r.in_deck = Math.min(r.in_deck, r.qty);
@@ -389,7 +400,10 @@ var Market = (() => {
     return db.claims.put({ id: uid(), item: r.id, seller, buyer: null, buyer_name: "", qty: 1, price: 0, est: false, status: "held", note: "", card: snap(r), at: t, updated: t, expires: iso(Date.now() + HOLD), ...k });
   };
   var free = (db, r) => r.qty > r.in_deck + db.held(r.id);
-  var shown = (r) => r.qty > 0 && !r.hidden && !r.proxy;
+  var shown = (r) => r.qty > 0 && !r.hidden;
+  var art = (b) => b && UUID.test(b.id) ? { id: b.id, name: text(b.name, 200), artist: text(b.artist, 100), y: Math.min(100, Math.max(0, Math.round(Number(b.y)) || 0)) } : null;
+  var about = (x) => x && UUID.test(x.card_id) ? { card_id: x.card_id, name: text(x.name, 200), set: text(x.set, 10), cn: text(x.cn, 12), finish: pick(x.finish, FINISHES, "normal"), slug: text(x.slug, 60) || void 0, item: text(x.item, 40) || void 0 } : void 0;
+  var pair = (a, b) => [a, b].sort().join("_");
   var out = (db, r, s, own) => {
     var _a;
     const p = db.priced(r, s);
@@ -427,8 +441,9 @@ var Market = (() => {
     return l.map((x) => {
       const qty = Math.round(Number(x.qty)), value = Number(x.value), name = text(x.name, 200);
       if (!name || !(qty >= 1 && qty <= 999) || !(value >= 0 && value <= 1e6)) no("One of the trade lines is missing its name, count or value.");
-      if (x.item_id && !(owner && db.items(owner).some((r) => r.id === x.item_id))) no("One of those cards isn’t in that person’s stall any more.");
-      return { item_id: x.item_id ? String(x.item_id) : void 0, card_id: text(x.card_id, 40), name, set: text(x.set, 10), cn: text(x.cn, 12), finish: pick(x.finish, FINISHES, "normal"), cond: pick(x.cond, CONDS, "NM"), qty, value: cents(value), est: x.est ? true : void 0 };
+      const own = x.item_id && owner ? db.items(owner).find((r) => r.id === x.item_id) : void 0;
+      if (x.item_id && !own) no("One of those cards isn’t in that person’s stall any more.");
+      return { item_id: x.item_id ? String(x.item_id) : void 0, card_id: text(x.card_id, 40), name, set: text(x.set, 10), cn: text(x.cn, 12), finish: pick(x.finish, FINISHES, "normal"), cond: pick(x.cond, CONDS, "NM"), qty, value: cents(value), est: x.est ? true : void 0, face: own ? db.priced(own, db.stalls.get(owner)).value : Number(x.face) >= 0 && Number(x.face) < 1e6 ? cents(Number(x.face)) : void 0, proxy: (own ? own.proxy : x.proxy) ? true : void 0 };
     });
   }
   var sum = (l) => cents(l.reduce((t, x) => t + x.qty * x.value, 0));
@@ -465,13 +480,13 @@ var Market = (() => {
   var READ = {
     row: { open: true, run: (db) => db.stalls.list.filter((s) => s.open).map((s) => {
       const l = db.items(s.id).filter(shown);
-      return { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, owner: db.people.get(s.id).name, cards: l.reduce((t, r) => t + r.qty, 0), top: l.filter((r) => free(db, r)).map((r) => [db.priced(r, s).value, r.card_id]).sort((a, b) => b[0] - a[0]).slice(0, 4).map((x) => x[1]) };
+      return { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, banner: s.banner || void 0, owner: db.people.get(s.id).name, cards: l.reduce((t, r) => t + r.qty, 0), top: l.filter((r) => free(db, r)).map((r) => [db.priced(r, s).value, r.card_id]).sort((a, b) => b[0] - a[0]).slice(0, 4).map((x) => x[1]) };
     }).sort((a, b) => b.cards - a.cards) },
     stall: { open: true, run: (db, me, slug2) => {
       const s = db.stalls.list.find((x) => x.slug === String(slug2).toLowerCase()), own = !!s && s.id === (me == null ? void 0 : me.id);
       if (!s || !(own || s.open)) return null;
       return {
-        stall: { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, open: s.open, imported_at: s.imported_at, mine: own, owner: db.people.get(s.id).name, owner_id: s.id },
+        stall: { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, open: s.open, banner: s.banner || void 0, imported_at: s.imported_at, mine: own, owner: db.people.get(s.id).name, owner_id: s.id },
         items: db.items(s.id).filter((r) => own ? r.qty > 0 : shown(r)).map((r) => out(db, r, s, own)),
         dibs: db.claims.list.filter((k) => k.seller === s.id && db.live(k)).sort((a, b) => a.at < b.at ? -1 : 1).map((k) => {
           var _a;
@@ -489,7 +504,7 @@ var Market = (() => {
       if (k.length < 2) return [];
       const l = db.stalls.list.filter((s) => s.open).flatMap((s) => db.items(s.id).filter((r) => shown(r) && normName(r.name).includes(k)).map((r) => ({ ...out(db, r, s, false), slug: s.slug, stall: s.name, area: s.area || void 0, crest: s.crest, mine: s.id === (me == null ? void 0 : me.id) || void 0, dibs_by: db.held(r.id) ? [...new Set(db.claims.list.filter((c) => c.item === r.id && db.live(c)).map((c) => c.buyer_name))].join(", ") : void 0 })));
       const rank = (x) => normName(x.name) === k ? 0 : normName(x.name).startsWith(k) ? 1 : 2, open = (x) => x.qty > (x.in_deck || 0) + (x.held || 0) ? 0 : 1;
-      return l.sort((a, b) => rank(a) - rank(b) || open(a) - open(b) || a.name.localeCompare(b.name) || a.value - b.value).slice(0, 120);
+      return l.sort((a, b) => rank(a) - rank(b) || open(a) - open(b) || a.name.localeCompare(b.name) || Number(!!a.proxy) - Number(!!b.proxy) || a.value - b.value).slice(0, 120);
     } },
     board: { open: true, run: (db, me) => {
       const own = me && db.stalls.get(me.id) ? db.items(me.id) : [];
@@ -498,6 +513,7 @@ var Market = (() => {
         return {
           id: w.id,
           who: db.people.get(w.owner).name,
+          who_id: w.owner,
           mine: w.owner === (me == null ? void 0 : me.id) || void 0,
           name: w.name,
           card_id: w.card_id || void 0,
@@ -521,7 +537,7 @@ var Market = (() => {
       var _a, _b;
       const sell = k.seller === me.id, s = db.stalls.get(k.seller), live = db.live(k), over = k.status === "held" && !live;
       const r = sell && live ? db.items(me.id).find((x) => x.id === k.item) : void 0;
-      return { id: k.id, item: k.item, role: sell ? "seller" : "buyer", who: sell ? k.buyer && ((_a = db.people.get(k.buyer)) == null ? void 0 : _a.name) || k.buyer_name || "Someone" : db.people.get(k.seller).name, slug: (_b = s == null ? void 0 : s.slug) != null ? _b : null, area: s == null ? void 0 : s.area, qty: k.qty, price: k.price, est: k.est, status: over ? "expired" : k.status, note: k.note, card: k.card, at: k.at, updated: over ? k.expires : k.updated, expires: k.expires, short: sell && live && (!r || r.qty - r.in_deck < db.held(k.item)) };
+      return { id: k.id, item: k.item, role: sell ? "seller" : "buyer", who: sell ? k.buyer && ((_a = db.people.get(k.buyer)) == null ? void 0 : _a.name) || k.buyer_name || "Someone" : db.people.get(k.seller).name, who_id: sell ? k.buyer : k.seller, slug: (_b = s == null ? void 0 : s.slug) != null ? _b : null, area: s == null ? void 0 : s.area, qty: k.qty, price: k.price, was: k.was, est: k.est, status: over ? "expired" : k.status, note: k.note, card: k.card, at: k.at, updated: over ? k.expires : k.updated, expires: k.expires, short: sell && live && (!r || r.qty - r.in_deck < db.held(k.item)) };
     }).sort((a, b) => a.updated < b.updated ? 1 : -1).slice(0, 3e3) },
     decks: { run: (db, me) => db.decks.list.filter((d) => d.owner === me.id).map(({ owner, ...d }) => d).sort((a, b) => a.name.localeCompare(b.name)) },
     people: { run: (db, me, q) => {
@@ -535,6 +551,17 @@ var Market = (() => {
       const m = t.a === me.id;
       return { id: t.id, partner_id: m ? t.b : t.a, partner: m ? t.bn : t.an, give: m ? t.give : t.get, get: m ? t.get : t.give, give_total: m ? t.give_total : t.get_total, get_total: m ? t.get_total : t.give_total, cash: m ? t.cash : -t.cash || 0, note: t.note, status: t.status, my_turn: t.turn === me.id, updated: t.updated };
     }).sort((a, b) => a.updated < b.updated ? 1 : -1).slice(0, 500) },
+    threads: { talk: true, run: (db, me) => db.talks.list.filter((t) => (t.a === me.id || t.b === me.id) && t.l.length).map((t) => {
+      var _a;
+      const a = t.a === me.id, o = a ? t.b : t.a, s = db.stalls.get(o), x = t.l[t.l.length - 1];
+      return { id: o, who: ((_a = db.people.get(o)) == null ? void 0 : _a.name) || "Someone", slug: (s == null ? void 0 : s.open) ? s.slug : void 0, last: x[1].slice(0, 140), at: x[2], mine: x[0] === 0 === a, unread: a ? t.ua : t.ub };
+    }).sort((a, b) => a.at < b.at ? 1 : -1) },
+    messages: { talk: true, run: (db, me, other) => {
+      const p = db.people.get(String(other));
+      if (!p || p.id === me.id) no("That person isn’t here any more.");
+      const t = db.talks.get(pair(me.id, p.id)), s = db.stalls.get(p.id), a = (t == null ? void 0 : t.a) === me.id;
+      return { who: p.name, slug: (s == null ? void 0 : s.open) ? s.slug : void 0, list: ((t == null ? void 0 : t.l) || []).map((x, i) => ({ id: String(t.n - t.l.length + i), mine: x[0] === 0 === a, body: x[1], at: x[2], about: x[3] || void 0 })) };
+    } },
     // Matches are worked out on the spot, so a hidden, dibbed or in-deck card never causes a false alarm.
     alerts: { run: (db, me) => alertsFor(db, me).map((a) => ({ ...a, unseen: !me.seen.includes(a.id) || void 0 })) }
   };
@@ -544,13 +571,13 @@ var Market = (() => {
     const names = new Set(wants.map((w) => normName(w.name))), l = [];
     for (const h of db.haves.list) {
       const w = wants.find((x) => x.id === h.want), s = db.stalls.get(h.from);
-      if (w) l.push({ id: h.id, kind: "have", want_id: w.id, name: w.name, at: h.at, who: db.people.get(h.from).name, slug: (s == null ? void 0 : s.open) ? s.slug : void 0, stall: s == null ? void 0 : s.name, card_id: w.card_id || void 0 });
+      if (w) l.push({ id: h.id, kind: "have", want_id: w.id, name: w.name, at: h.at, who: db.people.get(h.from).name, who_id: h.from, slug: (s == null ? void 0 : s.open) ? s.slug : void 0, stall: s == null ? void 0 : s.name, card_id: w.card_id || void 0 });
     }
     for (const s of db.stalls.list) if (s.open && s.id !== me.id) {
       for (const r of db.items(s.id)) if (shown(r) && names.has(normName(r.name)) && free(db, r)) {
         for (const w of wants) if (fits(db, w, r, s)) {
           const p = db.priced(r, s);
-          l.push({ id: w.id + r.id, kind: "match", want_id: w.id, name: w.name, at: iso(Math.max(r.since, Date.parse(w.at))), who: db.people.get(s.id).name, slug: s.slug, stall: s.name, item: r.id, card_id: r.card_id, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond, est: p.est && r.override == null || void 0, price: p.price });
+          l.push({ id: w.id + r.id, kind: "match", want_id: w.id, name: w.name, at: iso(Math.max(r.since, Date.parse(w.at))), who: db.people.get(s.id).name, who_id: s.id, slug: s.slug, stall: s.name, item: r.id, card_id: r.card_id, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond, est: p.est && r.override == null || void 0, price: p.price });
         }
       }
     }
@@ -558,15 +585,15 @@ var Market = (() => {
   }
   var WRITE = {
     saveStall(db, me, f) {
-      var _a, _b;
+      var _a, _b, _c, _d;
       const s = { name: text(f.name, 60), slug: text(f.slug, 60).toLowerCase(), blurb: text(f.blurb, 200), area: text(f.area, 60), pct: Math.round(Number(f.pct)), open: !!f.open }, c = f.crest || {};
       if (s.name.length < 2 || s.name.length > 40 || !/^[a-z0-9](-?[a-z0-9]){1,39}$/.test(s.slug) || !(s.pct >= 1 && s.pct <= 200)) no("Check the stall details. Names need 2 to 40 characters, and the address can only use letters, numbers and single dashes.");
       if (!["cape", "shield", "pennant", "round", "hex"].includes(c.shape) || !["plain", "halves", "stripe", "sash", "chevron", "quarters", "cross", "border"].includes(c.pattern) || ![c.a, c.b, c.ink].every((x) => /^#[0-9a-f]{6}$/.test(x)) || !/^([a-z-]{2,20}|=.{1,2})$/u.test(c.icon)) no("Check the stall details. That crest can’t be used.");
       if (db.stalls.list.some((x) => x.id !== me.id && x.slug === s.slug)) no("That stall address is taken. Try another.");
-      db.stalls.put({ id: me.id, ...s, crest: { shape: c.shape, pattern: c.pattern, a: c.a, b: c.b, ink: c.ink, icon: c.icon }, imported_at: (_b = (_a = db.stalls.get(me.id)) == null ? void 0 : _a.imported_at) != null ? _b : null });
+      db.stalls.put({ id: me.id, ...s, crest: { shape: c.shape, pattern: c.pattern, a: c.a, b: c.b, ink: c.ink, icon: c.icon }, banner: f.banner === void 0 ? (_b = (_a = db.stalls.get(me.id)) == null ? void 0 : _a.banner) != null ? _b : null : art(f.banner), imported_at: (_d = (_c = db.stalls.get(me.id)) == null ? void 0 : _c.imported_at) != null ? _d : null });
     },
     importItems(db, me, rows, keepSold) {
-      const s = stallOf(db, me), key = (r) => [r.card_id, r.finish, r.src, r.lang, +!!r.signed, +!!r.altered, +!!r.misprint, +!!r.proxy].join("|"), inc = /* @__PURE__ */ new Map();
+      const s = stallOf(db, me), key = (r) => [r.card_id, r.finish, r.src, r.lang, +!!r.signed, +!!r.altered, +!!r.misprint, +(!!r.proxy !== !!r.flip)].join("|"), inc = /* @__PURE__ */ new Map();
       if (!Array.isArray(rows) || !rows.length) no("The file had no cards in it.");
       if (rows.length > 2e4) no("That file is too big. The limit is 20,000 rows.");
       for (const x of rows) {
@@ -603,7 +630,7 @@ var Market = (() => {
         if (base) {
           if (!base.qty && want) base.since = Date.now();
           Object.assign(base, { qty: want, name: r.name, set: r.set, set_name: r.set_name, cn: r.cn, rarity: r.rarity, added: r.added });
-        } else have.push({ ...r, id: uid(10), qty: want, in_deck: 0, override: null, hidden: false, since: Date.now(), variant: 0 });
+        } else have.push({ ...r, id: uid(10), qty: want, in_deck: 0, override: null, hidden: false, flip: false, since: Date.now(), variant: 0 });
       }
       for (const [k, g] of groups) if (!inc.has(k)) g.forEach((r) => {
         r.qty = 0;
@@ -626,7 +653,7 @@ var Market = (() => {
       else {
         if (!(count >= 1) || count > r.qty - db.held(r.id)) no("Copies with dibs on them can’t be split off.");
         if (cond === r.cond) return;
-        const same2 = l.find((x) => x.id !== r.id && x.cond === cond && ["card_id", "finish", "src", "lang", ...FLAGS.slice(0, 4)].every((k) => x[k] === r[k]));
+        const same2 = l.find((x) => x.id !== r.id && x.cond === cond && SAME.every((k) => x[k] === r[k]));
         take(r, count);
         if (same2) same2.qty += count;
         else l.push({ ...r, id: uid(10), cond, qty: count, in_deck: 0, override: null, variant: Math.max(...l.filter((x) => x.card_id === r.card_id).map((x) => x.variant)) + 1 });
@@ -636,6 +663,12 @@ var Market = (() => {
     setItem(db, me, id, p) {
       const r = mine(db, me, id);
       if (p && "hidden" in p) r.hidden = !!p.hidden;
+      if (p && "proxy" in p && !!p.proxy !== r.proxy) {
+        r.proxy = !r.proxy;
+        r.flip = !r.flip;
+        r.since = Date.now();
+        for (const k of db.claims.list) if (k.item === r.id && k.status === "held") k.card = { ...k.card, proxy: r.proxy || void 0 };
+      }
       if (p && "price_override" in p) {
         const v = p.price_override;
         if (v != null && !(Number(v) >= 0 && Number(v) < 1e6)) no("That price doesn’t look right.");
@@ -697,6 +730,47 @@ var Market = (() => {
         k.status = to === "held" && !k.buyer ? "cleared" : to;
         k.updated = iso();
         db.recount();
+      }
+    },
+    setClaimPrice(db, me, id, v) {
+      var _a;
+      const k = db.claims.get(id), p = Number(v);
+      if (!k || k.seller !== me.id || !(k.status === "sold" || db.live(k))) {
+        no("Those dibs are gone.");
+        return;
+      }
+      if (v === "" || v == null || !(p >= 0 && p < 1e6)) no("That price doesn’t look right.");
+      const was = (_a = k.was) != null ? _a : k.price;
+      k.price = cents(p);
+      k.was = was === k.price ? void 0 : was;
+      k.est = false;
+    },
+    send(db, me, other, body, x) {
+      const p = db.people.get(String(other)), t = text(body, 1e3), now = iso();
+      if (!p || p.id === me.id) {
+        no("That person isn’t here any more.");
+        return;
+      }
+      if (!t) no("Write something first.");
+      const count = tooMany("msg:" + me.id, 80, "You’re sending a lot of messages. Wait 10 minutes, then carry on.");
+      const id = pair(me.id, p.id), [a, b] = id.split("_"), k = db.talks.get(id) || db.talks.put({ id, a, b, n: 0, l: [], ua: 0, ub: 0 });
+      k.l.push(about(x) ? [me.id === a ? 0 : 1, t, now, about(x)] : [me.id === a ? 0 : 1, t, now]);
+      k.n++;
+      if (k.l.length > 400) k.l = k.l.slice(-400);
+      if (me.id === a) {
+        k.ub++;
+        k.ua = 0;
+      } else {
+        k.ua++;
+        k.ub = 0;
+      }
+      count();
+    },
+    readThread(db, me, other) {
+      const k = db.talks.get(pair(me.id, String(other)));
+      if (k) {
+        if (k.a === me.id) k.ua = 0;
+        else k.ub = 0;
       }
     },
     saveDeck(db, me, d) {
@@ -973,7 +1047,7 @@ var Market = (() => {
   };
   function answer(body) {
     let db = new Db(), me;
-    const calls = body.calls.slice(0, 20), rev = () => `${props().getProperty("REV")}:${Math.floor(Date.now() / 36e5)}`;
+    const calls = body.calls.slice(0, 20), rev = (talk) => `${talk ? "T" + props().getProperty("TREV") : props().getProperty("REV")}:${Math.floor(Date.now() / 36e5)}`;
     const person = () => me === void 0 ? me = who(db, body.token) : me, need = () => person() || no("Sign in first.");
     const fresh = () => {
       db = new Db();
@@ -985,7 +1059,7 @@ var Market = (() => {
       try {
         const read = own(READ), write = own(WRITE), account = own(ACCOUNT), slow = own(SLOW);
         if (read) {
-          const r = rev();
+          const r = rev(read.talk);
           if (c.r && c.r === r) return { ok: 1, same: 1 };
           return { ok: 1, r, d: (_a = read.run(db, read.open ? person() : need(), ...a)) != null ? _a : null };
         }
@@ -1044,7 +1118,7 @@ var Market = (() => {
     if (!p.getProperty("REV")) bump();
     locked(() => {
       const d = new Db();
-      void [d.people, d.stalls, d.piles, d.claims, d.decks, d.trades, d.wants, d.haves, d.packs, d.shards];
+      void [d.people, d.stalls, d.piles, d.claims, d.decks, d.trades, d.wants, d.haves, d.talks, d.packs, d.shards];
     });
     if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === "keepPrices")) ScriptApp.newTrigger("keepPrices").timeBased().everyHours(1).create();
     say(`Market Square is ready. Your invite code is ${p.getProperty("INVITE")}. Friends need it once, when they create an account.

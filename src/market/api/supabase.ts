@@ -43,16 +43,21 @@ export function createSupabaseApi(db: SupabaseClient): MarketApi {
       return { name: p.data?.display_name ?? null, slug: s.data?.slug ?? null };
     },
     saveName: (p_name) => rpc('market_save_profile', { p_name }),
-    saveStall: (f) => rpc('market_save_stall', { p_name: f.name, p_slug: f.slug, p_blurb: f.blurb, p_area: f.area, p_crest: f.crest, p_pct: f.pct, p_open: f.open }),
+    saveStall: (f) => rpc('market_save_stall', { p_name: f.name, p_slug: f.slug, p_blurb: f.blurb, p_area: f.area, p_crest: f.crest, p_pct: f.pct, p_open: f.open, p_banner: f.banner ?? null }),
     importItems: (rows, p_keep_sold) => rpc('market_import', { p_items: rows.map(({ binder, kind, ...r }) => r), p_keep_sold }),
     syncCards: () => worker({ action: 'cards' }),
     syncPrices: () => worker({ action: 'prices' }),
     setCondition: (p_item, p_cond, p_count) => rpc('market_set_condition', { p_item, p_cond, p_count }),
-    setItem: async (id, p) => fine(await db.from('market_items').update(p).eq('id', id)),
+    setItem: async (id, { proxy, ...p }) => fine(await db.from('market_items').update(proxy === undefined ? p : { ...p, proxy_tag: proxy }).eq('id', id)),
     sell: (p_item, p_qty, p_buyer, p_price) => rpc('market_sell', { p_item, p_qty, p_buyer, p_price }),
     dibs: (p_items, p_note) => rpc('market_dibs', { p_items, p_note }),
     claims: () => rpc('market_my_claims'),
     setClaims: (p_ids, p_status) => rpc('market_set_claims', { p_ids, p_status }),
+    setClaimPrice: (p_id, p_price) => rpc('market_claim_price', { p_id, p_price }),
+    threads: () => rpc('market_threads'),
+    messages: (p_user) => rpc('market_messages_with', { p_user }),
+    send: (p_to, p_body, about) => rpc('market_send', { p_to, p_body, p_about: about ?? null }),
+    readThread: (p_user) => rpc('market_read_thread', { p_user }),
     async decks() { const r = await db.from('market_decks').select('id,name,entries,updated_at').order('name'); fine(r); return r.data as any; },
     async saveDeck({ id, name, entries }) {
       const r = await (id ? db.from('market_decks').update({ name, entries, updated_at: new Date().toISOString() }).eq('id', id) : db.from('market_decks').insert({ name, entries }));

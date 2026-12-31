@@ -57,22 +57,24 @@ class Table<T extends Rec> {
 }
 
 interface Person extends Rec { name: string; pass: string; v: number; reset?: { code: string; until: number }; seen: string[]; joined: string }
-interface Stall extends Rec { name: string; slug: string; blurb: string; area: string; crest: any; pct: number; open: boolean; imported_at: string | null }
-interface Item { id: string; card_id: string; name: string; set: string; set_name: string; cn: string; rarity: string; finish: Finish; cond: Cond; src: Cond; lang: string; signed: boolean; altered: boolean; misprint: boolean; proxy: boolean; hidden: boolean; qty: number; in_deck: number; override: number | null; added: string; since: number; variant: number }
+interface Stall extends Rec { name: string; slug: string; blurb: string; area: string; crest: any; pct: number; open: boolean; imported_at: string | null; banner?: any }
+interface Item { id: string; card_id: string; name: string; set: string; set_name: string; cn: string; rarity: string; finish: Finish; cond: Cond; src: Cond; lang: string; signed: boolean; altered: boolean; misprint: boolean; proxy: boolean; hidden: boolean; /** the seller switched the proxy tag, so it differs from their import file */ flip: boolean; qty: number; in_deck: number; override: number | null; added: string; since: number; variant: number }
 interface Pile extends Rec { s: Record<string, string>; i: any[][] }
-interface Claim extends Rec { item: string; seller: string; buyer: string | null; buyer_name: string; qty: number; price: number; est: boolean; status: string; done?: 1; trade?: string; note: string; card: any; at: string; updated: string; expires: string }
+interface Claim extends Rec { item: string; seller: string; buyer: string | null; buyer_name: string; qty: number; price: number; was?: number; est: boolean; status: string; done?: 1; trade?: string; note: string; card: any; at: string; updated: string; expires: string }
 interface Deck extends Rec { owner: string; name: string; entries: any[]; updated_at: string }
 interface Trade extends Rec { a: string; b: string | null; an: string; bn: string; give: any[]; get: any[]; give_total: number; get_total: number; cash: number; note: string; status: string; turn: string | null; updated: string }
 interface Want extends Rec { owner: string; name: string; card_id: string; set: string; cn: string; finish: string; min_cond: Cond; max_price: number | null; note: string; at: string }
 interface Have extends Rec { want: string; from: string; at: string }
+/** One conversation. l holds [who wrote it, text, time, card]; n counts every line ever sent; ua and ub are unread for each side. */
+interface Talk extends Rec { a: string; b: string; n: number; l: [0 | 1, string, string, any?][]; ua: number; ub: number }
 interface CardPack extends Rec { at: number; cards: Card[] }
 /** Per card: US prices, then [nm, played, handle (0 = the usual one), day checked] for normal, foil and etched. */
 type Known = [[number, number, number] | 0, ...([number, number, string | 0, number] | 0)[]];
 interface PriceShard extends Rec { c: Record<string, Known> }
 
-const FLAGS = ['signed', 'altered', 'misprint', 'proxy', 'hidden'] as const;
+const FLAGS = ['signed', 'altered', 'misprint', 'proxy', 'hidden', 'flip'] as const, SAME = ['card_id', 'finish', 'src', 'lang', 'signed', 'altered', 'misprint', 'proxy', 'flip'] as const;
 const packItems = (id: string, l: Item[]): Pile => { const s: Record<string, string> = {}; return { id, i: l.map((r) => { s[r.set] = r.set_name; return [r.id, r.card_id, r.name, r.set, r.cn, r.rarity, FINISHES.indexOf(r.finish), CONDS.indexOf(r.cond), CONDS.indexOf(r.src), r.lang, FLAGS.reduce((n, f, i) => n + (r[f] ? 1 << i : 0), 0), r.qty, r.in_deck, r.override ?? '', r.added, r.since, r.variant]; }), s }; };
-const openItems = (p?: Pile): Item[] => (p ? p.i.map((a) => ({ id: a[0], card_id: a[1], name: a[2], set: a[3], set_name: p.s[a[3]] || '', cn: a[4], rarity: a[5], finish: FINISHES[a[6]], cond: CONDS[a[7]], src: CONDS[a[8]], lang: a[9], signed: !!(a[10] & 1), altered: !!(a[10] & 2), misprint: !!(a[10] & 4), proxy: !!(a[10] & 8), hidden: !!(a[10] & 16), qty: a[11], in_deck: a[12], override: a[13] === '' ? null : a[13], added: a[14], since: a[15], variant: a[16] })) : []);
+const openItems = (p?: Pile): Item[] => (p ? p.i.map((a) => ({ id: a[0], card_id: a[1], name: a[2], set: a[3], set_name: p.s[a[3]] || '', cn: a[4], rarity: a[5], finish: FINISHES[a[6]], cond: CONDS[a[7]], src: CONDS[a[8]], lang: a[9], signed: !!(a[10] & 1), altered: !!(a[10] & 2), misprint: !!(a[10] & 4), proxy: !!(a[10] & 8), hidden: !!(a[10] & 16), flip: !!(a[10] & 32), qty: a[11], in_deck: a[12], override: a[13] === '' ? null : a[13], added: a[14], since: a[15], variant: a[16] })) : []);
 
 class Db {
   private book: any; private open: Record<string, Table<any>> = {}; private mine = new Map<string, Item[]>(); private heldBy: Map<string, number> | null = null; rate = Number(props().getProperty('RATE')) || 1.37;
@@ -85,6 +87,7 @@ class Db {
   get trades() { return this.table<Trade>('Trades', (r) => `${r.status}: ${r.an} and ${r.bn}`); }
   get wants() { return this.table<Want>('ISO', (r) => `${this.people.get(r.owner)?.name}: ${r.name}`); }
   get haves() { return this.table<Have>('ISO replies', (r) => `${this.people.get(r.from)?.name}`); }
+  get talks() { return this.table<Talk>('Messages', (r) => `${this.people.get(r.a)?.name} and ${this.people.get(r.b)?.name}`); }
   get packs() { return this.table<CardPack>('Card details', (r) => `${r.cards.length} cards`); }
   get shards() { return this.table<PriceShard>('Prices', (r) => `${Object.keys(r.c).length} cards`); }
   items(owner: string): Item[] { let l = this.mine.get(owner); if (!l) this.mine.set(owner, (l = openItems(this.piles.get(owner)))); return l; }
@@ -97,14 +100,16 @@ class Db {
   held(item: string, not?: string | null) { return not === undefined ? this.heldMap().get(item) || 0 : this.claims.list.reduce((t, k) => t + (k.item === item && this.live(k) && k.buyer !== not ? k.qty : 0), 0); }
   private heldMap() { if (!this.heldBy) { this.heldBy = new Map(); for (const k of this.claims.list) if (this.live(k)) this.heldBy.set(k.item, (this.heldBy.get(k.item) || 0) + k.qty); } return this.heldBy; }
   recount() { this.heldBy = null; }
-  priced(r: Item, s: Stall) {
+  priced(r: Item, s: Stall): { value: number; est: boolean; price: number; checked: boolean; handle?: string } {
+    if (r.proxy) return { value: 0, est: false, price: r.override ?? 0, checked: false };
     const k = this.known(r.card_id), p = k && (k[1 + FINISHES.indexOf(r.finish)] as [number, number, string | 0, number] | 0), u = k && k[0];
     const v = conditionValue(p ? p[0] : 0, p ? p[1] : 0, u ? usdOf({ u } as Card, r.finish) : 0, this.rate, r.cond);
     return { value: v.value, est: v.est, price: r.override ?? cents((v.value * s.pct) / 100), checked: !!p, handle: p && p[0] ? p[2] || productHandle(r) : undefined };
   }
-  save() { let c = false; for (const t of Object.values(this.open)) c = t.save() || c; if (c) { SpreadsheetApp.flush(); bump(); } }
+  /** Messages have their own version, so a chat doesn't make everyone's browser fetch the stalls again. */
+  save() { let c = false, m = false; for (const [k, t] of Object.entries(this.open)) if (t.save()) { if (k === 'Messages') m = true; else c = true; } if (c || m) SpreadsheetApp.flush(); if (c) bump(); if (m) bump('TREV'); }
 }
-const bump = () => props().setProperty('REV', uid(10));
+const bump = (k = 'REV') => props().setProperty(k, uid(10));
 const book = () => SpreadsheetApp.getActive() || SpreadsheetApp.openById(props().getProperty('SHEET'));
 /** The flush at the start matters: Google hands a run its own earlier reads again until then, and saving from those would wipe out what other runs saved. */
 const locked = <T>(f: () => T): T => { const l = LockService.getScriptLock(); if (!l.tryLock(25000)) no('The market is busy. Try again in a moment.'); try { SpreadsheetApp.flush(); return f(); } finally { l.releaseLock(); } };
@@ -119,18 +124,21 @@ function who(db: Db, t: unknown): Person | null {
   const p = String(t || '').split('.'); if (p.length !== 4 || !same(p[3], sign(p.slice(0, 3).join('.'))) || Number(p[2]) < Date.now()) return null;
   const r = db.people.get(p[0]); return r && r.v === Number(p[1]) ? r : null;
 }
-const tooMany = (key: string, max: number) => { const c = CacheService.getScriptCache(), n = Number(c.get(key) || 0); if (n >= max) no('Too many tries. Wait 10 minutes, then try again.'); return () => c.put(key, String(n + 1), 600); };
+const tooMany = (key: string, max: number, say = 'Too many tries. Wait 10 minutes, then try again.') => { const c = CacheService.getScriptCache(), n = Number(c.get(key) || 0); if (n >= max) no(say); return () => c.put(key, String(n + 1), 600); };
 const goodKey = (k: unknown) => (/^[0-9a-f]{64}$/.test(String(k)) ? String(k) : no('That password didn’t come through. Try again.'));
 const byName = (db: Db, n: unknown) => db.people.list.find((p) => normName(p.name) === normName(String(n ?? '')));
 
 type Fn = (db: Db, me: Person, ...a: any[]) => any;
 const stallOf = (db: Db, me: Person) => db.stalls.get(me.id) || no('Set up your stall first.') as never;
 const mine = (db: Db, me: Person, id: unknown) => db.items(me.id).find((r) => r.id === id) || no('That card isn’t in your stall.') as never;
-const snap = (r: Item) => ({ card_id: r.card_id, name: r.name, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond });
+const snap = (r: Item) => ({ card_id: r.card_id, name: r.name, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond, proxy: r.proxy || undefined });
 const take = (r: Item, n: number) => { r.qty = Math.max(0, r.qty - n); r.in_deck = Math.min(r.in_deck, r.qty); };
 const addClaim = (db: Db, r: Item, seller: string, k: Partial<Claim>) => { const t = iso(); db.recount(); return db.claims.put({ id: uid(), item: r.id, seller, buyer: null, buyer_name: '', qty: 1, price: 0, est: false, status: 'held', note: '', card: snap(r), at: t, updated: t, expires: iso(Date.now() + HOLD), ...k }); };
 const free = (db: Db, r: Item) => r.qty > r.in_deck + db.held(r.id);
-const shown = (r: Item) => r.qty > 0 && !r.hidden && !r.proxy;
+const shown = (r: Item) => r.qty > 0 && !r.hidden;
+const art = (b: any) => (b && UUID.test(b.id) ? { id: b.id, name: text(b.name, 200), artist: text(b.artist, 100), y: Math.min(100, Math.max(0, Math.round(Number(b.y)) || 0)) } : null);
+const about = (x: any) => (x && UUID.test(x.card_id) ? { card_id: x.card_id, name: text(x.name, 200), set: text(x.set, 10), cn: text(x.cn, 12), finish: pick(x.finish, FINISHES, 'normal'), slug: text(x.slug, 60) || undefined, item: text(x.item, 40) || undefined } : undefined);
+const pair = (a: string, b: string) => [a, b].sort().join('_');
 const out = (db: Db, r: Item, s: Stall, own: boolean) => {
   const p = db.priced(r, s);
   return { id: r.id, card_id: r.card_id, name: r.name, set: r.set, set_name: r.set_name, cn: r.cn, rarity: r.rarity, finish: r.finish, cond: r.cond, lang: r.lang, signed: r.signed || undefined, altered: r.altered || undefined, misprint: r.misprint || undefined, proxy: r.proxy || undefined, hidden: r.hidden || undefined,
@@ -144,8 +152,8 @@ function lines(db: Db, l: any, owner: string | null): any[] {
   return l.map((x: any) => {
     const qty = Math.round(Number(x.qty)), value = Number(x.value), name = text(x.name, 200);
     if (!name || !(qty >= 1 && qty <= 999) || !(value >= 0 && value <= 1e6)) no('One of the trade lines is missing its name, count or value.');
-    if (x.item_id && !(owner && db.items(owner).some((r) => r.id === x.item_id))) no('One of those cards isn’t in that person’s stall any more.');
-    return { item_id: x.item_id ? String(x.item_id) : undefined, card_id: text(x.card_id, 40), name, set: text(x.set, 10), cn: text(x.cn, 12), finish: pick(x.finish, FINISHES, 'normal'), cond: pick(x.cond, CONDS, 'NM'), qty, value: cents(value), est: x.est ? true : undefined };
+    const own = x.item_id && owner ? db.items(owner).find((r) => r.id === x.item_id) : undefined; if (x.item_id && !own) no('One of those cards isn’t in that person’s stall any more.');
+    return { item_id: x.item_id ? String(x.item_id) : undefined, card_id: text(x.card_id, 40), name, set: text(x.set, 10), cn: text(x.cn, 12), finish: pick(x.finish, FINISHES, 'normal'), cond: pick(x.cond, CONDS, 'NM'), qty, value: cents(value), est: x.est ? true : undefined, face: own ? db.priced(own, db.stalls.get(owner!)!).value : Number(x.face) >= 0 && Number(x.face) < 1e6 ? cents(Number(x.face)) : undefined, proxy: (own ? own.proxy : x.proxy) ? true : undefined };
   });
 }
 const sum = (l: any[]) => cents(l.reduce((t, x) => t + x.qty * x.value, 0));
@@ -163,15 +171,15 @@ function hand(db: Db, trade: string, l: any[], owner: string, to: string | null,
 }
 
 /** Reads. "open" ones work without an account, and then get a null me. */
-const READ: Record<string, { open?: boolean; run: (db: Db, me: Person | null, ...a: any[]) => any }> = {
+const READ: Record<string, { open?: boolean; talk?: boolean; run: (db: Db, me: Person | null, ...a: any[]) => any }> = {
   row: { open: true, run: (db) => db.stalls.list.filter((s) => s.open).map((s) => {
     const l = db.items(s.id).filter(shown);
-    return { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, owner: db.people.get(s.id)!.name, cards: l.reduce((t, r) => t + r.qty, 0), top: l.filter((r) => free(db, r)).map((r) => [db.priced(r, s).value, r.card_id] as const).sort((a, b) => b[0] - a[0]).slice(0, 4).map((x) => x[1]) };
+    return { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, banner: s.banner || undefined, owner: db.people.get(s.id)!.name, cards: l.reduce((t, r) => t + r.qty, 0), top: l.filter((r) => free(db, r)).map((r) => [db.priced(r, s).value, r.card_id] as const).sort((a, b) => b[0] - a[0]).slice(0, 4).map((x) => x[1]) };
   }).sort((a, b) => b.cards - a.cards) },
   stall: { open: true, run: (db, me, slug: string) => {
     const s = db.stalls.list.find((x) => x.slug === String(slug).toLowerCase()), own = !!s && s.id === me?.id;
     if (!s || !(own || s.open)) return null;
-    return { stall: { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, open: s.open, imported_at: s.imported_at, mine: own, owner: db.people.get(s.id)!.name, owner_id: s.id },
+    return { stall: { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, open: s.open, banner: s.banner || undefined, imported_at: s.imported_at, mine: own, owner: db.people.get(s.id)!.name, owner_id: s.id },
       items: db.items(s.id).filter((r) => (own ? r.qty > 0 : shown(r))).map((r) => out(db, r, s, own)),
       dibs: db.claims.list.filter((k) => k.seller === s.id && db.live(k)).sort((a, b) => (a.at < b.at ? -1 : 1)).map((k) => ({ item: k.item, qty: k.qty, who: (k.buyer && db.people.get(k.buyer)?.name) || k.buyer_name })) };
   } },
@@ -180,11 +188,11 @@ const READ: Record<string, { open?: boolean; run: (db: Db, me: Person | null, ..
     const k = normName(q); if (k.length < 2) return [];
     const l = db.stalls.list.filter((s) => s.open).flatMap((s) => db.items(s.id).filter((r) => shown(r) && normName(r.name).includes(k)).map((r) => ({ ...out(db, r, s, false), slug: s.slug, stall: s.name, area: s.area || undefined, crest: s.crest, mine: s.id === me?.id || undefined, dibs_by: db.held(r.id) ? [...new Set(db.claims.list.filter((c) => c.item === r.id && db.live(c)).map((c) => c.buyer_name))].join(', ') : undefined })));
     const rank = (x: (typeof l)[number]) => (normName(x.name) === k ? 0 : normName(x.name).startsWith(k) ? 1 : 2), open = (x: (typeof l)[number]) => (x.qty > (x.in_deck || 0) + (x.held || 0) ? 0 : 1);
-    return l.sort((a, b) => rank(a) - rank(b) || open(a) - open(b) || a.name.localeCompare(b.name) || a.value - b.value).slice(0, 120);
+    return l.sort((a, b) => rank(a) - rank(b) || open(a) - open(b) || a.name.localeCompare(b.name) || Number(!!a.proxy) - Number(!!b.proxy) || a.value - b.value).slice(0, 120);
   } },
   board: { open: true, run: (db, me) => {
     const own = me && db.stalls.get(me.id) ? db.items(me.id) : [];
-    return db.wants.list.map((w) => ({ id: w.id, who: db.people.get(w.owner)!.name, mine: w.owner === me?.id || undefined, name: w.name, card_id: w.card_id || undefined, set: w.set || undefined, cn: w.cn || undefined, finish: w.finish, min_cond: w.min_cond, max_price: w.max_price ?? undefined, note: w.note || undefined, at: w.at,
+    return db.wants.list.map((w) => ({ id: w.id, who: db.people.get(w.owner)!.name, who_id: w.owner, mine: w.owner === me?.id || undefined, name: w.name, card_id: w.card_id || undefined, set: w.set || undefined, cn: w.cn || undefined, finish: w.finish, min_cond: w.min_cond, max_price: w.max_price ?? undefined, note: w.note || undefined, at: w.at,
       have: (w.owner !== me?.id && own.reduce((t, r) => t + (fits(db, w, r) ? r.qty : 0), 0)) || undefined, told: db.haves.list.some((h) => h.want === w.id && h.from === me?.id) || undefined }))
       .sort((a, b) => Number(!!b.mine) - Number(!!a.mine) || (a.at < b.at ? 1 : -1)).slice(0, 1000);
   } },
@@ -192,7 +200,7 @@ const READ: Record<string, { open?: boolean; run: (db: Db, me: Person | null, ..
   claims: { run: (db, me) => db.claims.list.filter((k) => k.seller === me!.id || k.buyer === me!.id).map((k) => {
     const sell = k.seller === me!.id, s = db.stalls.get(k.seller), live = db.live(k), over = k.status === 'held' && !live;
     const r = sell && live ? db.items(me!.id).find((x) => x.id === k.item) : undefined;
-    return { id: k.id, item: k.item, role: sell ? 'seller' : 'buyer', who: sell ? (k.buyer && db.people.get(k.buyer)?.name) || k.buyer_name || 'Someone' : db.people.get(k.seller)!.name, slug: s?.slug ?? null, area: s?.area, qty: k.qty, price: k.price, est: k.est, status: over ? 'expired' : k.status, note: k.note, card: k.card, at: k.at, updated: over ? k.expires : k.updated, expires: k.expires, short: sell && live && (!r || r.qty - r.in_deck < db.held(k.item)) };
+    return { id: k.id, item: k.item, role: sell ? 'seller' : 'buyer', who: sell ? (k.buyer && db.people.get(k.buyer)?.name) || k.buyer_name || 'Someone' : db.people.get(k.seller)!.name, who_id: sell ? k.buyer : k.seller, slug: s?.slug ?? null, area: s?.area, qty: k.qty, price: k.price, was: k.was, est: k.est, status: over ? 'expired' : k.status, note: k.note, card: k.card, at: k.at, updated: over ? k.expires : k.updated, expires: k.expires, short: sell && live && (!r || r.qty - r.in_deck < db.held(k.item)) };
   }).sort((a, b) => (a.updated < b.updated ? 1 : -1)).slice(0, 3000) },
   decks: { run: (db, me) => db.decks.list.filter((d) => d.owner === me!.id).map(({ owner, ...d }) => d).sort((a, b) => a.name.localeCompare(b.name)) },
   people: { run: (db, me, q: string) => { const k = normName(q); return db.people.list.filter((p) => p.id !== me!.id && normName(p.name).startsWith(k)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 8).map((p) => { const s = db.stalls.get(p.id); return { id: p.id, name: p.name, slug: s?.open ? s.slug : undefined }; }); } },
@@ -200,15 +208,24 @@ const READ: Record<string, { open?: boolean; run: (db: Db, me: Person | null, ..
     const m = t.a === me!.id;
     return { id: t.id, partner_id: m ? t.b : t.a, partner: m ? t.bn : t.an, give: m ? t.give : t.get, get: m ? t.get : t.give, give_total: m ? t.give_total : t.get_total, get_total: m ? t.get_total : t.give_total, cash: m ? t.cash : -t.cash || 0, note: t.note, status: t.status, my_turn: t.turn === me!.id, updated: t.updated };
   }).sort((a, b) => (a.updated < b.updated ? 1 : -1)).slice(0, 500) },
+  threads: { talk: true, run: (db, me) => db.talks.list.filter((t) => (t.a === me!.id || t.b === me!.id) && t.l.length).map((t) => {
+    const a = t.a === me!.id, o = a ? t.b : t.a, s = db.stalls.get(o), x = t.l[t.l.length - 1];
+    return { id: o, who: db.people.get(o)?.name || 'Someone', slug: s?.open ? s.slug : undefined, last: x[1].slice(0, 140), at: x[2], mine: (x[0] === 0) === a, unread: a ? t.ua : t.ub };
+  }).sort((a, b) => (a.at < b.at ? 1 : -1)) },
+  messages: { talk: true, run: (db, me, other: string) => {
+    const p = db.people.get(String(other)); if (!p || p.id === me!.id) no('That person isn’t here any more.');
+    const t = db.talks.get(pair(me!.id, p!.id)), s = db.stalls.get(p!.id), a = t?.a === me!.id;
+    return { who: p!.name, slug: s?.open ? s.slug : undefined, list: (t?.l || []).map((x, i) => ({ id: String(t!.n - t!.l.length + i), mine: (x[0] === 0) === a, body: x[1], at: x[2], about: x[3] || undefined })) };
+  } },
   // Matches are worked out on the spot, so a hidden, dibbed or in-deck card never causes a false alarm.
   alerts: { run: (db, me) => alertsFor(db, me!).map((a) => ({ ...a, unseen: !me!.seen.includes(a.id) || undefined })) },
 };
 function alertsFor(db: Db, me: Person) {
   const wants = db.wants.list.filter((w) => w.owner === me.id); if (!wants.length) return [];
   const names = new Set(wants.map((w) => normName(w.name))), l: any[] = [];
-  for (const h of db.haves.list) { const w = wants.find((x) => x.id === h.want), s = db.stalls.get(h.from); if (w) l.push({ id: h.id, kind: 'have', want_id: w.id, name: w.name, at: h.at, who: db.people.get(h.from)!.name, slug: s?.open ? s.slug : undefined, stall: s?.name, card_id: w.card_id || undefined }); }
+  for (const h of db.haves.list) { const w = wants.find((x) => x.id === h.want), s = db.stalls.get(h.from); if (w) l.push({ id: h.id, kind: 'have', want_id: w.id, name: w.name, at: h.at, who: db.people.get(h.from)!.name, who_id: h.from, slug: s?.open ? s.slug : undefined, stall: s?.name, card_id: w.card_id || undefined }); }
   for (const s of db.stalls.list) if (s.open && s.id !== me.id) for (const r of db.items(s.id)) if (shown(r) && names.has(normName(r.name)) && free(db, r)) for (const w of wants) if (fits(db, w, r, s)) {
-    const p = db.priced(r, s); l.push({ id: w.id + r.id, kind: 'match', want_id: w.id, name: w.name, at: iso(Math.max(r.since, Date.parse(w.at))), who: db.people.get(s.id)!.name, slug: s.slug, stall: s.name, item: r.id, card_id: r.card_id, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond, est: (p.est && r.override == null) || undefined, price: p.price });
+    const p = db.priced(r, s); l.push({ id: w.id + r.id, kind: 'match', want_id: w.id, name: w.name, at: iso(Math.max(r.since, Date.parse(w.at))), who: db.people.get(s.id)!.name, who_id: s.id, slug: s.slug, stall: s.name, item: r.id, card_id: r.card_id, set: r.set, cn: r.cn, finish: r.finish, cond: r.cond, est: (p.est && r.override == null) || undefined, price: p.price });
   }
   return l.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 200);
 }
@@ -219,10 +236,10 @@ const WRITE: Record<string, Fn> = {
     if (s.name.length < 2 || s.name.length > 40 || !/^[a-z0-9](-?[a-z0-9]){1,39}$/.test(s.slug) || !(s.pct >= 1 && s.pct <= 200)) no('Check the stall details. Names need 2 to 40 characters, and the address can only use letters, numbers and single dashes.');
     if (!['cape', 'shield', 'pennant', 'round', 'hex'].includes(c.shape) || !['plain', 'halves', 'stripe', 'sash', 'chevron', 'quarters', 'cross', 'border'].includes(c.pattern) || ![c.a, c.b, c.ink].every((x) => /^#[0-9a-f]{6}$/.test(x)) || !/^([a-z-]{2,20}|=.{1,2})$/u.test(c.icon)) no('Check the stall details. That crest can’t be used.');
     if (db.stalls.list.some((x) => x.id !== me.id && x.slug === s.slug)) no('That stall address is taken. Try another.');
-    db.stalls.put({ id: me.id, ...s, crest: { shape: c.shape, pattern: c.pattern, a: c.a, b: c.b, ink: c.ink, icon: c.icon }, imported_at: db.stalls.get(me.id)?.imported_at ?? null });
+    db.stalls.put({ id: me.id, ...s, crest: { shape: c.shape, pattern: c.pattern, a: c.a, b: c.b, ink: c.ink, icon: c.icon }, banner: f.banner === undefined ? db.stalls.get(me.id)?.banner ?? null : art(f.banner), imported_at: db.stalls.get(me.id)?.imported_at ?? null });
   },
   importItems(db, me, rows, keepSold) {
-    const s = stallOf(db, me), key = (r: any) => [r.card_id, r.finish, r.src, r.lang, +!!r.signed, +!!r.altered, +!!r.misprint, +!!r.proxy].join('|'), inc = new Map<string, any>();
+    const s = stallOf(db, me), key = (r: any) => [r.card_id, r.finish, r.src, r.lang, +!!r.signed, +!!r.altered, +!!r.misprint, +(!!r.proxy !== !!r.flip)].join('|'), inc = new Map<string, any>();
     if (!Array.isArray(rows) || !rows.length) no('The file had no cards in it.');
     if (rows.length > 20000) no('That file is too big. The limit is 20,000 rows.');
     for (const x of rows) {
@@ -241,7 +258,7 @@ const WRITE: Record<string, Fn> = {
       for (const v of g.filter((x) => x.variant > 0).sort((a, b) => a.variant - b.variant)) { const p = Math.min(v.qty, want); want -= p; v.qty = p; }
       const base = g.find((x) => !x.variant);
       if (base) { if (!base.qty && want) base.since = Date.now(); Object.assign(base, { qty: want, name: r.name, set: r.set, set_name: r.set_name, cn: r.cn, rarity: r.rarity, added: r.added }); }
-      else have.push({ ...r, id: uid(10), qty: want, in_deck: 0, override: null, hidden: false, since: Date.now(), variant: 0 });
+      else have.push({ ...r, id: uid(10), qty: want, in_deck: 0, override: null, hidden: false, flip: false, since: Date.now(), variant: 0 });
     }
     for (const [k, g] of groups) if (!inc.has(k)) g.forEach((r) => { r.qty = 0; (sales.get(r.id) || []).forEach((x) => { x.done = 1; }); });
     const used = new Set(db.claims.list.filter((k) => k.seller === me.id).map((k) => k.item)), l = have.filter((r) => r.qty > 0 || used.has(r.id)); l.forEach((r) => { r.in_deck = Math.min(r.in_deck, r.qty); });
@@ -254,7 +271,7 @@ const WRITE: Record<string, Fn> = {
     else {
       if (!(count >= 1) || count > r.qty - db.held(r.id)) no('Copies with dibs on them can’t be split off.');
       if (cond === r.cond) return;
-      const same = l.find((x) => x.id !== r.id && x.cond === cond && (['card_id', 'finish', 'src', 'lang', ...FLAGS.slice(0, 4)] as (keyof Item)[]).every((k) => x[k] === r[k]));
+      const same = l.find((x) => x.id !== r.id && x.cond === cond && SAME.every((k) => x[k] === r[k]));
       take(r, count); if (same) same.qty += count; else l.push({ ...r, id: uid(10), cond, qty: count, in_deck: 0, override: null, variant: Math.max(...l.filter((x) => x.card_id === r.card_id).map((x) => x.variant)) + 1 });
     }
     db.touch(me.id);
@@ -262,6 +279,7 @@ const WRITE: Record<string, Fn> = {
   setItem(db, me, id, p) {
     const r = mine(db, me, id);
     if (p && 'hidden' in p) r.hidden = !!p.hidden;
+    if (p && 'proxy' in p && !!p.proxy !== r.proxy) { r.proxy = !r.proxy; r.flip = !r.flip; r.since = Date.now(); for (const k of db.claims.list) if (k.item === r.id && k.status === 'held') k.card = { ...k.card, proxy: r.proxy || undefined }; }
     if (p && 'price_override' in p) { const v = p.price_override; if (v != null && !(Number(v) >= 0 && Number(v) < 1e6)) no('That price doesn’t look right.'); r.override = v == null ? null : cents(Number(v)); }
     db.touch(me.id);
   },
@@ -297,6 +315,20 @@ const WRITE: Record<string, Fn> = {
       k.status = to === 'held' && !k.buyer ? 'cleared' : to; k.updated = iso(); db.recount();
     }
   },
+  setClaimPrice(db, me, id, v) {
+    const k = db.claims.get(id), p = Number(v); if (!k || k.seller !== me.id || !(k.status === 'sold' || db.live(k))) { no('Those dibs are gone.'); return; }
+    if (v === '' || v == null || !(p >= 0 && p < 1e6)) no('That price doesn’t look right.');
+    const was = k.was ?? k.price; k.price = cents(p); k.was = was === k.price ? undefined : was; k.est = false;
+  },
+  send(db, me, other, body, x) {
+    const p = db.people.get(String(other)), t = text(body, 1000), now = iso(); if (!p || p.id === me.id) { no('That person isn’t here any more.'); return; }
+    if (!t) no('Write something first.');
+    const count = tooMany('msg:' + me.id, 80, 'You’re sending a lot of messages. Wait 10 minutes, then carry on.');
+    const id = pair(me.id, p.id), [a, b] = id.split('_'), k = db.talks.get(id) || db.talks.put({ id, a, b, n: 0, l: [], ua: 0, ub: 0 });
+    k.l.push(about(x) ? [me.id === a ? 0 : 1, t, now, about(x)] : [me.id === a ? 0 : 1, t, now]); k.n++; if (k.l.length > 400) k.l = k.l.slice(-400);
+    if (me.id === a) { k.ub++; k.ua = 0; } else { k.ua++; k.ub = 0; } count();
+  },
+  readThread(db, me, other) { const k = db.talks.get(pair(me.id, String(other))); if (k) { if (k.a === me.id) k.ua = 0; else k.ub = 0; } },
   saveDeck(db, me, d) {
     const name = text(d.name, 60); if (!name) no('Give the deck a name.');
     if (!Array.isArray(d.entries) || !d.entries.length || d.entries.length > 1000) no('A deck needs between 1 and 1,000 lines.');
@@ -440,14 +472,14 @@ const SLOW: Record<string, (me: Person, ...a: any[]) => any> = {
 // ---------- the web app ----------
 interface Call { m: string; a?: any[]; /** the version of this answer the browser already holds */ r?: string }
 export function answer(body: { token?: string; calls: Call[] }) {
-  let db = new Db(), me: Person | null | undefined; const calls = body.calls.slice(0, 20), rev = () => `${props().getProperty('REV')}:${Math.floor(Date.now() / 36e5)}`;
+  let db = new Db(), me: Person | null | undefined; const calls = body.calls.slice(0, 20), rev = (talk?: boolean) => `${talk ? 'T' + props().getProperty('TREV') : props().getProperty('REV')}:${Math.floor(Date.now() / 36e5)}`;
   const person = () => (me === undefined ? (me = who(db, body.token)) : me), need = () => person() || no('Sign in first.') as never;
   const fresh = () => { db = new Db(); me = undefined; };
   const run = () => calls.map((c): any => {
     const a = Array.isArray(c.a) ? c.a : [], own = <T>(o: Record<string, T>) => (Object.prototype.hasOwnProperty.call(o, c.m) ? o[c.m] : undefined);
     try {
       const read = own(READ), write = own(WRITE), account = own(ACCOUNT), slow = own(SLOW);
-      if (read) { const r = rev(); if (c.r && c.r === r) return { ok: 1, same: 1 }; return { ok: 1, r, d: read.run(db, read.open ? person() : need(), ...a) ?? null }; }
+      if (read) { const r = rev(read.talk); if (c.r && c.r === r) return { ok: 1, same: 1 }; return { ok: 1, r, d: read.run(db, read.open ? person() : need(), ...a) ?? null }; }
       if (write) { const d = write(db, need(), ...a); db.save(); return { ok: 1, d: d ?? null }; }
       if (account) { const d = account(db, a[0] || {}); db.save(); return { ok: 1, d }; }
       if (slow) { const p = need(); const d = slow(p, ...a); fresh(); return { ok: 1, d }; }
@@ -473,7 +505,7 @@ export function setup() {
   if (!p.getProperty('SECRET')) p.setProperty('SECRET', Utilities.getUuid() + Utilities.getUuid());
   if (p.getProperty('INVITE') == null) p.setProperty('INVITE', code(6));
   if (!p.getProperty('REV')) bump();
-  locked(() => { const d = new Db(); void [d.people, d.stalls, d.piles, d.claims, d.decks, d.trades, d.wants, d.haves, d.packs, d.shards]; });
+  locked(() => { const d = new Db(); void [d.people, d.stalls, d.piles, d.claims, d.decks, d.trades, d.wants, d.haves, d.talks, d.packs, d.shards]; });
   if (!ScriptApp.getProjectTriggers().some((t: any) => t.getHandlerFunction() === 'keepPrices')) ScriptApp.newTrigger('keepPrices').timeBased().everyHours(1).create();
   say(`Market Square is ready. Your invite code is ${p.getProperty('INVITE')}. Friends need it once, when they create an account.\n\nNext: Deploy > New deployment > Web app.`);
 }

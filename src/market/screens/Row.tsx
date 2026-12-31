@@ -21,7 +21,7 @@ function Results({ q, done }: { q: string; done: () => void }) {
     <div className="gg-meta"><span className="gg-dim" aria-live="polite">{r.l.length ? stalls ? `Available at ${plural(stalls, 'stall')}` : 'All claimed or in decks right now' : ''}</span>{r.l.length > 0 && <button className="gg-btn sm" onClick={() => (user ? setIso(true) : signIn())}>Post an ISO</button>}</div>
     {!r.l.length ? <Empty icon="spyglass" title={`Nobody has “${r.q}” right now`} action={post}>Post an ISO and you'll get an alert when one turns up.</Empty> :
       <div className="gg-grid">{r.l.map((f) => { const ok = free(f), why = f.dibs_by && !ok ? `Dibs by ${f.dibs_by}` : ''; return <button key={f.id} data-r={glow(f)} className={'gg-slot find' + (why ? ' gone' : '')} onClick={() => go(`/s/${f.slug}/${f.id}`)}><Art id={f.card_id} name={f.name} />{why && <span className="gg-dibs">{why}</span>}
-        <span className="nm">{front(f.name)}</span><span className="mt"><span>{printing(f)}</span><CondTag c={f.cond} />{!!f.in_deck && <span className="gg-tag deck">In deck</span>}</span>
+        <span className="nm">{front(f.name)}</span><span className="mt"><span>{printing(f)}</span><CondTag c={f.cond} proxy={f.proxy} />{!!f.in_deck && <span className="gg-tag deck">In deck</span>}</span>
         <span className="ft">{f.price || f.override != null ? <span className="gg-price gg-num">{f.est && f.override == null && '~'}{money(f.price)}</span> : <span className="gg-dim">Ask</span>}</span><span className="by"><Crest crest={f.crest} size={20} /><span>{f.mine ? 'Your stall' : f.stall}{f.area && !f.mine && `, ${f.area}`}</span></span></button>; })}</div>}
     {iso && <WantSheet start={{ name: r.l[0] && r.l.every((f) => f.name === r.l![0].name) ? r.l[0].name : q }} close={() => setIso(false)} saved={() => { done(); go('/iso'); }} />}
   </>;
@@ -37,8 +37,8 @@ export function Row() {
     <div className="gg-search big"><Search size={21} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search every stall for a card" aria-label="Search every stall for a card" autoComplete="off" autoCapitalize="off" spellCheck={false} /></div>
     {find ? <Results q={q.trim()} done={() => setQ('')} /> : !l.data ? <Loading error={l.error} retry={l.reload} /> : !l.data.row.length ? <Empty icon="cart" title="No stalls yet" action={mine}>Bring your ManaBox export and be the first one open.</Empty> :
       <div className="gg-stalls">{l.data.row.map((s) => { const c = l.data!.cards.get(s.top[0]); return <button key={s.slug} className="gg-stall" onClick={() => go('/s/' + s.slug)}>
-        <Banner id={s.top[0]} />
-        <div className="bd"><Crest crest={s.crest} /><div><h2>{s.name}</h2><div className="gg-dim gg-small gg-num">{plural(s.cards, 'card')}, {s.pct === 100 ? 'Face to Face price' : `${s.pct}% of Face to Face`}</div>{s.area && <div className="gg-dim gg-small gg-place"><MapPin size={14} aria-hidden="true" />{s.area}</div>}</div><div className="bl">{s.blurb && <p>{s.blurb}</p>}<div className="gg-credit" style={{ marginTop: 6 }}>Kept by {s.owner}.{c?.a && ` Banner art by ${c.a}.`}</div></div></div>
+        <Banner id={s.top[0]} art={s.banner} />
+        <div className="bd"><Crest crest={s.crest} /><div><h2>{s.name}</h2><div className="gg-dim gg-small gg-num">{plural(s.cards, 'card')}, {s.pct === 100 ? 'Face to Face price' : `${s.pct}% of Face to Face`}</div>{s.area && <div className="gg-dim gg-small gg-place"><MapPin size={14} aria-hidden="true" />{s.area}</div>}</div><div className="bl">{s.blurb && <p>{s.blurb}</p>}<div className="gg-credit" style={{ marginTop: 6 }}>Kept by {s.owner}.{(s.banner?.artist || (!s.banner && c?.a)) && ` Banner art by ${s.banner?.artist || c!.a}.`}</div></div></div>
         <div className="gg-strip">{[0, 1, 2, 3].map((i) => <span key={i}>{s.top[i] && <Art id={s.top[i]} card={l.data!.cards.get(s.top[i])} />}</span>)}</div>
       </button>; })}</div>}
   </div>;

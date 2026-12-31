@@ -27,7 +27,7 @@ select ok(fails($$insert into market_decks(owner_id, name, entries) values ('000
 set request.uid = :'A'; select market_save_stall('Stall One', 'stall-one', '', 'Riverside', '{"shape":"cape","pattern":"halves","a":"#b3451a","b":"#8f3410","ink":"#ffffff","icon":"flame"}', 80, true); select market_set_in_deck(jsonb_build_object(it('Rhystic Study'), 1));
 
 reset role; set role anon; set request.uid = '';
-select ok(jsonb_array_length(market_stall('stall-one')->'items') = 3 and market_stall('stall-one')::text not like '%Fake Lotus%', 'anyone can browse; proxies are not listed');
+select ok(jsonb_array_length(market_stall('stall-one')->'items') = 4 and (select x->>'proxy' = 'true' and (x->>'value')::numeric = 0 and x->>'est' is null from jsonb_array_elements(market_stall('stall-one')->'items') x where x->>'name' = 'Fake Lotus'), 'anyone can browse; proxies are listed with their tag and no market value');
 select ok((select x->>'price' from jsonb_array_elements(market_stall('stall-one')->'items') x where x->>'name' = 'Rhystic Study') = '80.00', 'price is the stall % of Face to Face');
 select ok((select x->>'price' || (x->>'est') from jsonb_array_elements(market_stall('stall-one')->'items') x where x->>'name' = 'Opt') = '10.96true', 'missing price becomes a marked estimate');
 select ok(fails($$select market_dibs('[{"id":"10000000-0000-0000-0000-000000000001","qty":1}]')$$, '%permission denied%') and jsonb_array_length(market_row()) = 1, 'dibs need a login');
@@ -122,3 +122,23 @@ reset role; update market_claims set expires_at = now() - interval '1 minute' wh
 set request.uid = :'B'; select ok(pg_temp.lapse()->>'status' = 'expired' and market_stall('stall-one')->>'dibs' not like '%' || it('Lapse Card') || '%', 'old dibs run out and the sticker goes');
 set request.uid = :'A'; select ok(market_set_claims(array[(pg_temp.lapse()->>'id')::uuid], 'sold') = 0, 'dibs that ran out can''t be marked sold');
 set request.uid = :'C'; select ok((market_dibs(jsonb_build_array(jsonb_build_object('id', it('Lapse Card'), 'qty', 1)))->>'placed')::int = 1, 'someone else can claim the card again');
+
+-- proxy tag, price changes, banner, messages
+reset role; set role authenticated; set request.uid = :'A';
+select ok(market_import((select j from f), false) is not null, 'reimport for the last checks');
+update market_items set proxy_tag = true, price_override = 5 where id = it('Opt');
+select ok((select x->>'proxy' = 'true' and x->>'price' = '5' from jsonb_array_elements(market_stall('stall-one')->'items') x where x->>'name' = 'Opt'), 'a seller can tag a card as a proxy and price it');
+set request.uid = :'B'; create temp table pd as select market_dibs(jsonb_build_array(jsonb_build_object('id', it('Opt'), 'qty', 1))) j; select ok((select j->>'placed' from pd) = '1' and (select x->'card'->>'proxy' = 'true' and x->>'price' = '5' from jsonb_array_elements(market_my_claims()) x where x->'card'->>'name' = 'Opt' and x->>'status' = 'held'), 'dibs on a proxy keep the tag');
+select ok(fails(format('select market_claim_price(%L, 1)', (select x->>'id' from jsonb_array_elements(market_my_claims()) x where x->'card'->>'name' = 'Opt' and x->>'status' = 'held')), '%gone%'), 'a buyer can''t change the price');
+set request.uid = :'A'; select market_claim_price((select (x->>'id')::uuid from jsonb_array_elements(market_my_claims()) x where x->'card'->>'name' = 'Opt' and x->>'status' = 'held'), 4.5);
+update market_items set proxy_tag = null where id = it('Opt');
+set request.uid = :'B'; select ok((select x->>'price' = '4.50' and x->>'was' = '5' and x->'card'->>'proxy' is null from jsonb_array_elements(market_my_claims()) x where x->'card'->>'name' = 'Opt' and x->>'status' = 'held'), 'the buyer sees the new price, the old one, and a corrected tag');
+set request.uid = :'A'; select ok((market_import((select j from f), false)->>'rows')::int = (select count(*) from market_items where qty > 0), 'a changed tag doesn''t split the import');
+select market_save_stall('Stall One', 'stall-one', '', 'Riverside', '{"shape":"cape","pattern":"halves","a":"#b3451a","b":"#8f3410","ink":"#ffffff","icon":"flame"}', 80, true, '{"id":"10000000-0000-0000-0000-000000000001","name":"Rhystic Study","artist":"T. Ainter","y":20}');
+select ok((select x->'banner'->>'y' = '20' from jsonb_array_elements(market_row()) x where x->>'slug' = 'stall-one') and fails($$select market_save_stall('Stall One', 'stall-one', '', '', '{"shape":"cape","pattern":"halves","a":"#b3451a","b":"#8f3410","ink":"#ffffff","icon":"flame"}', 80, true, '{"id":"x","y":900}')$$, '%stall details%'), 'a stall picks its banner art');
+set request.uid = :'B'; select market_send(:'A', '  Still NM?  ', '{"card_id":"10000000-0000-0000-0000-000000000001","name":"Rhystic Study"}');
+select ok(fails($$select market_send('00000000-0000-0000-0000-000000000002', 'me')$$, '%isn''t here%') and fails($$select market_send('00000000-0000-0000-0000-000000000001', '  ')$$, '%Write something%') and fails($$select * from market_messages$$, '%permission denied%'), 'messages need a reader and some words, and the table is closed');
+set request.uid = :'A'; select ok((select x->>'who' = 'Alex' and x->>'unread' = '1' and x->>'last' = 'Still NM?' from jsonb_array_elements(market_threads()) x) and market_messages_with(:'B')->'list'->0->'about'->>'name' = 'Rhystic Study', 'the seller gets the message and the card it is about');
+select market_send(:'B', 'Yes'); select ok((select x->>'unread' = '0' from jsonb_array_elements(market_threads()) x), 'answering marks it read');
+set request.uid = :'C'; select ok(jsonb_array_length(market_threads()) = 0 and jsonb_array_length(market_messages_with(:'A')->'list') = 0, 'nobody else can read it');
+set request.uid = :'B'; select market_read_thread(:'A'); select ok((select x->>'unread' = '0' from jsonb_array_elements(market_threads()) x) and jsonb_array_length(market_messages_with(:'A')->'list') = 2, 'both sides see the whole conversation');

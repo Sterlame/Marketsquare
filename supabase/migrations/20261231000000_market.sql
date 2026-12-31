@@ -25,6 +25,7 @@ create table public.market_stalls (
   crest jsonb not null check (public.market_crest_ok(crest)),
   price_pct int not null default 100 check (price_pct between 1 and 200),
   is_open boolean not null default false,
+  banner jsonb check (banner is null or (jsonb_typeof(banner) = 'object' and coalesce(banner->>'id' ~ '^[0-9a-f-]{36}$', false) and coalesce((banner->>'y')::numeric between 0 and 100, false) and octet_length(banner::text) < 800)),  -- card art: id, name, artist, y
   imported_at timestamptz,
   created_at timestamptz not null default now()
 );
@@ -63,6 +64,7 @@ create table public.market_items (
   src_condition text not null default 'NM',  -- what the import file says; condition can be changed here
   language text not null default 'en',
   signed boolean not null default false, altered boolean not null default false, misprint boolean not null default false, proxy boolean not null default false,
+  proxy_tag boolean,                         -- the seller's own answer, if it differs from the import file's proxy column
   variant int not null default 0,            -- >0 for copies split off into another condition
   qty int not null check (qty >= 0),
   in_deck int not null default 0 check (in_deck >= 0),
@@ -87,6 +89,7 @@ create table public.market_claims (
   buyer_name text not null default '',
   qty int not null check (qty > 0),
   unit_price numeric not null default 0,
+  was numeric,                               -- the price before the seller changed it
   est boolean not null default false,
   status text not null default 'held' check (status in ('held','sold','cleared','cancelled','traded')),
   expires_at timestamptz not null default now() + interval '14 days',  -- held rows past this stop counting; readers see them as 'expired'
@@ -160,6 +163,22 @@ create table public.market_alerts (
 create index market_alerts_user on public.market_alerts (user_id, created_at desc);
 
 -- ---------- row security ----------
+-- Private messages between two members. Reached only through the functions below.
+create table public.market_messages (
+  id bigint generated always as identity primary key,
+  from_id uuid not null references public.market_profiles(user_id) on delete cascade,
+  to_id uuid not null references public.market_profiles(user_id) on delete cascade,
+  body text not null check (char_length(body) between 1 and 1000),
+  about jsonb check (about is null or (jsonb_typeof(about) = 'object' and octet_length(about::text) < 1200)),  -- the card it's about
+  created_at timestamptz not null default now(),
+  read_at timestamptz,
+  check (from_id <> to_id)
+);
+create index market_messages_pair on public.market_messages (least(from_id, to_id), greatest(from_id, to_id), id desc);
+create index market_messages_from on public.market_messages (from_id, created_at desc);
+create index market_messages_to on public.market_messages (to_id);
+
+alter table public.market_messages enable row level security;
 alter table public.market_profiles enable row level security;
 alter table public.market_stalls enable row level security;
 alter table public.market_cards enable row level security;
@@ -173,13 +192,13 @@ alter table public.market_wants enable row level security;
 alter table public.market_alerts enable row level security;
 
 revoke all on public.market_profiles, public.market_stalls, public.market_cards, public.market_prices, public.market_settings,
-  public.market_items, public.market_claims, public.market_decks, public.market_trades, public.market_wants, public.market_alerts from anon, authenticated;
+  public.market_items, public.market_claims, public.market_decks, public.market_trades, public.market_wants, public.market_alerts, public.market_messages from anon, authenticated;
 grant all on public.market_profiles, public.market_stalls, public.market_cards, public.market_prices, public.market_settings,
-  public.market_items, public.market_claims, public.market_decks, public.market_trades, public.market_wants, public.market_alerts to service_role;
+  public.market_items, public.market_claims, public.market_decks, public.market_trades, public.market_wants, public.market_alerts, public.market_messages to service_role;
 
 grant select on public.market_profiles, public.market_stalls, public.market_items, public.market_claims, public.market_trades to authenticated;
 grant select, insert, update, delete on public.market_decks to authenticated;
-grant update (price_override, hidden) on public.market_items to authenticated;
+grant update (price_override, hidden, proxy_tag) on public.market_items to authenticated;
 
 create policy "members find each other" on public.market_profiles for select to authenticated using (true);
 create policy "own stall" on public.market_stalls for select to authenticated using (owner_id = auth.uid());
@@ -205,8 +224,9 @@ language sql immutable set search_path = '' as $$
   end, 2) $$;
 
 create view public.market_priced with (security_invoker = true) as
-  select i.*, p.nm, p.pl, p.handle, p.checked_at, coalesce(p.nm, 0) = 0 as est,
-    public.market_calc(p.nm, p.pl, case i.finish when 'foil' then coalesce(c.usd_foil, c.usd) when 'etched' then coalesce(c.usd_etched, c.usd_foil) else coalesce(c.usd, c.usd_foil) end, s.usd_cad, i.condition) as value,
+  select i.*, p.nm, p.pl, p.handle, p.checked_at, coalesce(i.proxy_tag, i.proxy) as is_proxy,
+    coalesce(p.nm, 0) = 0 and not coalesce(i.proxy_tag, i.proxy) as est,
+    case when coalesce(i.proxy_tag, i.proxy) then 0 else public.market_calc(p.nm, p.pl, case i.finish when 'foil' then coalesce(c.usd_foil, c.usd) when 'etched' then coalesce(c.usd_etched, c.usd_foil) else coalesce(c.usd, c.usd_foil) end, s.usd_cad, i.condition) end as value,
     st.price_pct, st.id as stall_id, st.is_open,
     coalesce((select sum(k.qty) from public.market_claims k where k.item_id = i.id and k.status = 'held' and k.expires_at > now()), 0)::int as held
   from public.market_items i
@@ -225,7 +245,14 @@ begin
 end $$;
 
 create function public.market_snapshot(i public.market_items) returns jsonb language sql immutable set search_path = '' as $$
-  select jsonb_build_object('card_id', i.card_id, 'name', i.name, 'set', i.set_code, 'cn', i.cn, 'finish', i.finish, 'cond', i.condition) $$;
+  select jsonb_strip_nulls(jsonb_build_object('card_id', i.card_id, 'name', i.name, 'set', i.set_code, 'cn', i.cn, 'finish', i.finish, 'cond', i.condition, 'proxy', nullif(coalesce(i.proxy_tag, i.proxy), false))) $$;
+-- Switching the proxy tag also corrects it on dibs that are still open.
+create function public.market_retag() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  update public.market_claims set card = public.market_snapshot(new) where item_id = new.id and status = 'held';
+  return null;
+end $$;
+create trigger market_retag after update of proxy_tag on public.market_items for each row when (coalesce(old.proxy_tag, old.proxy) is distinct from coalesce(new.proxy_tag, new.proxy)) execute function public.market_retag();
 
 -- ---------- account ----------
 create function public.market_save_profile(p_name text) returns void language plpgsql security definer set search_path = '' as $$
@@ -238,14 +265,14 @@ begin
 exception when unique_violation then raise exception 'Someone already uses that name. Try another.';
 end $$;
 
-create function public.market_save_stall(p_name text, p_slug text, p_blurb text, p_area text, p_crest jsonb, p_pct int, p_open boolean) returns void
+create function public.market_save_stall(p_name text, p_slug text, p_blurb text, p_area text, p_crest jsonb, p_pct int, p_open boolean, p_banner jsonb default null) returns void
 language plpgsql security definer set search_path = '' as $$
 declare me public.market_profiles := public.market_me();
 begin
   if not public.market_can_sell(me.user_id) then raise exception 'Your membership doesn''t include a market stall.'; end if;
-  insert into public.market_stalls (owner_id, name, slug, blurb, area, crest, price_pct, is_open)
-    values (me.user_id, btrim(p_name), lower(btrim(p_slug)), btrim(coalesce(p_blurb, '')), btrim(coalesce(p_area, '')), p_crest, p_pct, p_open)
-    on conflict (owner_id) do update set name = excluded.name, slug = excluded.slug, blurb = excluded.blurb, area = excluded.area, crest = excluded.crest, price_pct = excluded.price_pct, is_open = excluded.is_open;
+  insert into public.market_stalls (owner_id, name, slug, blurb, area, crest, price_pct, is_open, banner)
+    values (me.user_id, btrim(p_name), lower(btrim(p_slug)), btrim(coalesce(p_blurb, '')), btrim(coalesce(p_area, '')), p_crest, p_pct, p_open, p_banner)
+    on conflict (owner_id) do update set name = excluded.name, slug = excluded.slug, blurb = excluded.blurb, area = excluded.area, crest = excluded.crest, price_pct = excluded.price_pct, is_open = excluded.is_open, banner = excluded.banner;
 exception
   when unique_violation then raise exception 'That stall address is taken. Try another.';
   when check_violation then raise exception 'Check the stall details. Names need 2 to 40 characters, and the address can only use letters, numbers and single dashes.';
@@ -254,9 +281,9 @@ end $$;
 -- ---------- browsing (no account needed) ----------
 create function public.market_row() returns jsonb language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_agg(x order by (x->>'cards')::int desc), '[]') from (
-    select jsonb_build_object('slug', s.slug, 'name', s.name, 'blurb', s.blurb, 'area', s.area, 'crest', s.crest, 'owner', p.display_name, 'pct', s.price_pct,
-      'cards', (select coalesce(sum(i.qty), 0) from public.market_items i where i.owner_id = s.owner_id and not i.hidden and not i.proxy),
-      'top', (select coalesce(jsonb_agg(t.card_id), '[]') from (select v.card_id from public.market_priced v where v.owner_id = s.owner_id and v.qty > 0 and not v.hidden and not v.proxy and v.qty > v.in_deck + v.held order by v.value desc nulls last limit 4) t)) x
+    select jsonb_build_object('slug', s.slug, 'name', s.name, 'blurb', s.blurb, 'area', s.area, 'crest', s.crest, 'owner', p.display_name, 'pct', s.price_pct, 'banner', s.banner,
+      'cards', (select coalesce(sum(i.qty), 0) from public.market_items i where i.owner_id = s.owner_id and not i.hidden),
+      'top', (select coalesce(jsonb_agg(t.card_id), '[]') from (select v.card_id from public.market_priced v where v.owner_id = s.owner_id and v.qty > 0 and not v.hidden and v.qty > v.in_deck + v.held order by v.value desc nulls last limit 4) t)) x
     from public.market_stalls s join public.market_profiles p on p.user_id = s.owner_id
     where s.is_open and public.market_can_sell(s.owner_id)) q $$;
 
@@ -267,13 +294,13 @@ begin
   own := s.owner_id is not distinct from auth.uid();
   if s.id is null or not (own or (s.is_open and public.market_can_sell(s.owner_id))) then return null; end if;
   return jsonb_build_object(
-    'stall', jsonb_build_object('slug', s.slug, 'name', s.name, 'blurb', s.blurb, 'area', s.area, 'crest', s.crest, 'pct', s.price_pct, 'open', s.is_open, 'imported_at', s.imported_at, 'mine', own,
+    'stall', jsonb_build_object('slug', s.slug, 'name', s.name, 'blurb', s.blurb, 'area', s.area, 'crest', s.crest, 'pct', s.price_pct, 'open', s.is_open, 'banner', s.banner, 'imported_at', s.imported_at, 'mine', own,
       'owner', (select display_name from public.market_profiles where user_id = s.owner_id), 'owner_id', s.owner_id),
     'items', (select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', v.id, 'card_id', v.card_id, 'name', v.name, 'set', v.set_code, 'set_name', v.set_name, 'cn', v.cn, 'rarity', v.rarity, 'finish', v.finish, 'cond', v.condition, 'lang', v.language,
-        'signed', nullif(v.signed, false), 'altered', nullif(v.altered, false), 'misprint', nullif(v.misprint, false), 'proxy', nullif(v.proxy, false), 'hidden', nullif(v.hidden, false),
-        'qty', v.qty, 'in_deck', nullif(v.in_deck, 0), 'held', nullif(v.held, 0), 'value', v.value, 'est', nullif(v.est, false), 'handle', v.handle, 'added', v.added_at,
-        'price', coalesce(v.price_override, round(v.value * s.price_pct / 100, 2)), 'override', v.price_override, 'checked', case when own then v.checked_at is not null end))), '[]')
-      from public.market_priced v where v.owner_id = s.owner_id and v.qty > 0 and (own or not (v.hidden or v.proxy))),
+        'signed', nullif(v.signed, false), 'altered', nullif(v.altered, false), 'misprint', nullif(v.misprint, false), 'proxy', nullif(v.is_proxy, false), 'hidden', nullif(v.hidden, false),
+        'qty', v.qty, 'in_deck', nullif(v.in_deck, 0), 'held', nullif(v.held, 0), 'value', v.value, 'est', nullif(v.est, false), 'handle', case when not v.is_proxy then v.handle end, 'added', v.added_at,
+        'price', coalesce(v.price_override, round(v.value * s.price_pct / 100, 2)), 'override', v.price_override, 'checked', case when own then v.checked_at is not null and not v.is_proxy end))), '[]')
+      from public.market_priced v where v.owner_id = s.owner_id and v.qty > 0 and (own or not v.hidden)),
     'dibs', (select coalesce(jsonb_agg(jsonb_build_object('item', k.item_id, 'qty', k.qty, 'who', coalesce(p.display_name, k.buyer_name)) order by k.created_at), '[]')
       from public.market_claims k left join public.market_profiles p on p.user_id = k.buyer_id where k.seller_id = s.owner_id and k.status = 'held' and k.expires_at > now() and k.item_id is not null));
 end $$;
@@ -292,7 +319,7 @@ begin
     select * into s from public.market_stalls where owner_id = i.owner_id;
     if i.owner_id = me.user_id then raise exception 'You can''t call dibs on your own cards.'; end if;
     n := 0;
-    if i.id is not null and s.is_open and not i.hidden and not i.proxy and public.market_can_sell(i.owner_id) then
+    if i.id is not null and s.is_open and not i.hidden and public.market_can_sell(i.owner_id) then
       select * into v from public.market_priced where id = i.id;
       n := least(w.qty, greatest(0, i.qty - i.in_deck - v.held));
     end if;
@@ -329,6 +356,15 @@ begin
   return n;
 end $$;
 
+-- The seller changes what is owed on a card that's claimed or sold.
+create function public.market_claim_price(p_id uuid, p_price numeric) returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if p_price is null or p_price < 0 or p_price >= 1000000 then raise exception 'That price doesn''t look right.'; end if;
+  update public.market_claims set was = nullif(coalesce(was, unit_price), round(p_price, 2)), unit_price = round(p_price, 2), est = false
+    where id = p_id and seller_id = (public.market_me()).user_id and (status = 'sold' or (status = 'held' and expires_at > now()));
+  if not found then raise exception 'Those dibs are gone.'; end if;
+end $$;
+
 -- Sold to someone who never called dibs.
 create function public.market_sell(p_item uuid, p_qty int, p_buyer text, p_price numeric) returns void language plpgsql security definer set search_path = '' as $$
 declare me uuid := (public.market_me()).user_id; i public.market_items; h int;
@@ -344,8 +380,8 @@ end $$;
 
 create function public.market_my_claims() returns jsonb language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_agg(x), '[]') from (
-    select jsonb_build_object('id', k.id, 'item', k.item_id, 'role', case when k.seller_id = auth.uid() then 'seller' else 'buyer' end, 'who', case when k.seller_id = auth.uid() then coalesce(b.display_name, nullif(k.buyer_name, ''), 'Someone') else s.display_name end,
-      'slug', st.slug, 'qty', k.qty, 'price', k.unit_price, 'est', k.est, 'status', case when k.status = 'held' and k.expires_at <= now() then 'expired' else k.status end, 'expires', k.expires_at, 'area', st.area, 'note', k.note, 'card', k.card, 'at', k.created_at, 'updated', case when k.status = 'held' and k.expires_at <= now() then k.expires_at else k.updated_at end,
+    select jsonb_build_object('id', k.id, 'item', k.item_id, 'role', case when k.seller_id = auth.uid() then 'seller' else 'buyer' end, 'who', case when k.seller_id = auth.uid() then coalesce(b.display_name, nullif(k.buyer_name, ''), 'Someone') else s.display_name end, 'who_id', case when k.seller_id = auth.uid() then k.buyer_id else k.seller_id end,
+      'slug', st.slug, 'qty', k.qty, 'price', k.unit_price, 'was', k.was, 'est', k.est, 'status', case when k.status = 'held' and k.expires_at <= now() then 'expired' else k.status end, 'expires', k.expires_at, 'area', st.area, 'note', k.note, 'card', k.card, 'at', k.created_at, 'updated', case when k.status = 'held' and k.expires_at <= now() then k.expires_at else k.updated_at end,
       'short', k.status = 'held' and k.expires_at > now() and k.seller_id = auth.uid() and (i.id is null or i.qty - i.in_deck < (select sum(h.qty) from public.market_claims h where h.item_id = i.id and h.status = 'held' and h.expires_at > now()))) x
     from public.market_claims k join public.market_profiles s on s.user_id = k.seller_id left join public.market_profiles b on b.user_id = k.buyer_id
       left join public.market_stalls st on st.owner_id = k.seller_id left join public.market_items i on i.id = k.item_id
@@ -415,11 +451,11 @@ begin
   select coalesce(sum(qty), 0) into h from public.market_claims where item_id = i.id and status = 'held' and expires_at > now();
   if p_count < 1 or p_count > i.qty - h then raise exception 'Copies with dibs on them can''t be split off.'; end if;
   if p_cond = i.condition then return; end if;
-  select id into t from public.market_items x where x.owner_id = me and x.card_id = i.card_id and x.finish = i.finish and x.src_condition = i.src_condition and x.language = i.language and x.signed = i.signed and x.altered = i.altered and x.misprint = i.misprint and x.proxy = i.proxy and x.condition = p_cond and x.id <> i.id limit 1;
+  select id into t from public.market_items x where x.owner_id = me and x.card_id = i.card_id and x.finish = i.finish and x.src_condition = i.src_condition and x.language = i.language and x.signed = i.signed and x.altered = i.altered and x.misprint = i.misprint and x.proxy = i.proxy and x.proxy_tag is not distinct from i.proxy_tag and x.condition = p_cond and x.id <> i.id limit 1;
   update public.market_items set qty = qty - p_count, in_deck = least(in_deck, qty - p_count) where id = i.id;
   if t is not null then update public.market_items set qty = qty + p_count where id = t;
-  else insert into public.market_items (owner_id, card_id, name, set_code, set_name, cn, rarity, finish, condition, src_condition, language, signed, altered, misprint, proxy, qty, hidden, added_at, variant)
-    select me, i.card_id, i.name, i.set_code, i.set_name, i.cn, i.rarity, i.finish, p_cond, i.src_condition, i.language, i.signed, i.altered, i.misprint, i.proxy, p_count, i.hidden, i.added_at,
+  else insert into public.market_items (owner_id, card_id, name, set_code, set_name, cn, rarity, finish, condition, src_condition, language, signed, altered, misprint, proxy, proxy_tag, qty, hidden, added_at, variant)
+    select me, i.card_id, i.name, i.set_code, i.set_name, i.cn, i.rarity, i.finish, p_cond, i.src_condition, i.language, i.signed, i.altered, i.misprint, i.proxy, i.proxy_tag, p_count, i.hidden, i.added_at,
       (select max(variant) + 1 from public.market_items x where x.owner_id = me and x.card_id = i.card_id and x.finish = i.finish);
   end if;
 end $$;
@@ -439,6 +475,11 @@ begin
   select coalesce(sum((l->>'qty')::int * (l->>'value')::numeric), 0) into t from jsonb_array_elements(p_lines) l;
   return round(t, 2);
 end $$;
+
+-- Cards from a stall carry that stall's own proxy tag and market value into the trade, whatever the browser sent.
+create function public.market_tag_lines(p_lines jsonb) returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(case when i.id is null then l.x else (l.x - 'proxy') || jsonb_strip_nulls(jsonb_build_object('face', i.value, 'proxy', nullif(i.is_proxy, false))) end order by l.n), '[]')
+  from jsonb_array_elements(p_lines) with ordinality l(x, n) left join public.market_priced i on i.id = (l.x->>'item_id')::uuid $$;
 
 -- Moves traded copies off one person's stall and writes their log.
 create function public.market_apply_lines(p_trade uuid, p_lines jsonb, p_owner uuid, p_to uuid, p_to_name text) returns void language plpgsql security definer set search_path = '' as $$
@@ -472,7 +513,7 @@ begin
     flip := t.proposer_id is distinct from me.user_id;
     g := case when flip then p_get else p_give end; r := case when flip then p_give else p_get end; if flip then c := -c; end if;
     gt := public.market_check_lines(g, t.proposer_id); rt := public.market_check_lines(r, t.partner_id);
-    update public.market_trades set give = g, get = r, give_total = gt, get_total = rt, cash = c, note = left(btrim(coalesce(p_note, '')), 300), turn = case when flip then t.proposer_id else t.partner_id end, updated_at = now() where id = t.id;
+    update public.market_trades set give = public.market_tag_lines(g), get = public.market_tag_lines(r), give_total = gt, get_total = rt, cash = c, note = left(btrim(coalesce(p_note, '')), 300), turn = case when flip then t.proposer_id else t.partner_id end, updated_at = now() where id = t.id;
     return t.id;
   end if;
   if p_partner is not null then
@@ -482,7 +523,7 @@ begin
   gt := public.market_check_lines(p_give, me.user_id);
   rt := public.market_check_lines(p_get, coalesce(p_partner, '00000000-0000-0000-0000-000000000000'));
   insert into public.market_trades (proposer_id, partner_id, proposer_name, partner_name, give, get, give_total, get_total, cash, note, status, turn)
-    values (me.user_id, p_partner, me.display_name, coalesce(o.display_name, left(btrim(p_partner_name), 30)), p_give, p_get, gt, rt, c, left(btrim(coalesce(p_note, '')), 300), case when p_partner is null then 'done' else 'proposed' end, p_partner) returning * into t;
+    values (me.user_id, p_partner, me.display_name, coalesce(o.display_name, left(btrim(p_partner_name), 30)), public.market_tag_lines(p_give), public.market_tag_lines(p_get), gt, rt, c, left(btrim(coalesce(p_note, '')), 300), case when p_partner is null then 'done' else 'proposed' end, p_partner) returning * into t;
   if p_partner is null then perform public.market_apply_lines(t.id, t.give, me.user_id, null, t.partner_name); end if;
   return t.id;
 end $$;
@@ -507,13 +548,13 @@ end $$;
 create function public.market_search(p_q text) returns jsonb language sql stable security definer set search_path = '' as $$
   with q as (select public.market_norm(p_q) as k, replace(replace(replace(public.market_norm(p_q), '\', '\\'), '%', '\%'), '_', '\_') as l)
   select coalesce(jsonb_agg(x), '[]') from (
-    select jsonb_strip_nulls(jsonb_build_object('id', v.id, 'card_id', v.card_id, 'name', v.name, 'set', v.set_code, 'set_name', v.set_name, 'cn', v.cn, 'rarity', v.rarity, 'finish', v.finish, 'cond', v.condition, 'lang', v.language, 'signed', nullif(v.signed, false), 'altered', nullif(v.altered, false),
+    select jsonb_strip_nulls(jsonb_build_object('id', v.id, 'card_id', v.card_id, 'name', v.name, 'set', v.set_code, 'set_name', v.set_name, 'cn', v.cn, 'rarity', v.rarity, 'finish', v.finish, 'cond', v.condition, 'lang', v.language, 'signed', nullif(v.signed, false), 'altered', nullif(v.altered, false), 'proxy', nullif(v.is_proxy, false),
       'qty', v.qty, 'in_deck', nullif(v.in_deck, 0), 'held', nullif(v.held, 0), 'value', v.value, 'est', nullif(v.est, false), 'price', coalesce(v.price_override, round(v.value * v.price_pct / 100, 2)), 'override', v.price_override,
       'slug', s.slug, 'stall', s.name, 'area', nullif(s.area, ''), 'crest', s.crest, 'mine', nullif(v.owner_id is not distinct from auth.uid(), false),
       'dibs_by', (select string_agg(distinct coalesce(p.display_name, k.buyer_name), ', ') from public.market_claims k left join public.market_profiles p on p.user_id = k.buyer_id where k.item_id = v.id and k.status = 'held' and k.expires_at > now()))) x
     from q, public.market_priced v join public.market_stalls s on s.owner_id = v.owner_id
-    where char_length(q.k) >= 2 and v.qty > 0 and s.is_open and not v.hidden and not v.proxy and public.market_can_sell(v.owner_id) and public.market_norm(v.name) like '%' || q.l || '%'
-    order by public.market_norm(v.name) = q.k desc, public.market_norm(v.name) like q.l || '%' desc, v.qty > v.in_deck + v.held desc, public.market_norm(v.name), v.value limit 120) r $$;
+    where char_length(q.k) >= 2 and v.qty > 0 and s.is_open and not v.hidden and public.market_can_sell(v.owner_id) and public.market_norm(v.name) like '%' || q.l || '%'
+    order by public.market_norm(v.name) = q.k desc, public.market_norm(v.name) like q.l || '%' desc, v.qty > v.in_deck + v.held desc, public.market_norm(v.name), v.is_proxy, v.value limit 120) r $$;
 
 -- ---------- in search of ----------
 create function public.market_cond_rank(c text) returns int language sql immutable set search_path = '' as $$ select array_position(array['NM','LP','MP','HP','DMG'], c) $$;
@@ -540,8 +581,8 @@ end $$;
 -- Everyone's posts, newest first. "have" is how many copies the reader owns, decks included.
 create function public.market_board() returns jsonb language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_agg(x), '[]') from (
-    select jsonb_strip_nulls(jsonb_build_object('id', w.id, 'who', p.display_name, 'mine', nullif(w.owner_id is not distinct from auth.uid(), false), 'name', w.name, 'card_id', w.card_id, 'set', nullif(w.set_code, ''), 'cn', nullif(w.cn, ''), 'finish', w.finish, 'min_cond', w.min_cond, 'max_price', w.max_price, 'note', nullif(w.note, ''), 'at', w.created_at,
-      'have', case when auth.uid() is not null and w.owner_id <> auth.uid() then nullif((select sum(i.qty) from public.market_items i where i.owner_id = auth.uid() and i.qty > 0 and not i.proxy and public.market_norm(i.name) = w.key and (w.set_code = '' or (i.set_code = w.set_code and (w.cn = '' or i.cn = w.cn))) and (w.finish = 'any' or (w.finish = 'normal') = (i.finish = 'normal')) and public.market_cond_rank(i.condition) <= public.market_cond_rank(w.min_cond)), 0) end,
+    select jsonb_strip_nulls(jsonb_build_object('id', w.id, 'who', p.display_name, 'who_id', w.owner_id, 'mine', nullif(w.owner_id is not distinct from auth.uid(), false), 'name', w.name, 'card_id', w.card_id, 'set', nullif(w.set_code, ''), 'cn', nullif(w.cn, ''), 'finish', w.finish, 'min_cond', w.min_cond, 'max_price', w.max_price, 'note', nullif(w.note, ''), 'at', w.created_at,
+      'have', case when auth.uid() is not null and w.owner_id <> auth.uid() then nullif((select sum(i.qty) from public.market_items i where i.owner_id = auth.uid() and i.qty > 0 and not coalesce(i.proxy_tag, i.proxy) and public.market_norm(i.name) = w.key and (w.set_code = '' or (i.set_code = w.set_code and (w.cn = '' or i.cn = w.cn))) and (w.finish = 'any' or (w.finish = 'normal') = (i.finish = 'normal')) and public.market_cond_rank(i.condition) <= public.market_cond_rank(w.min_cond)), 0) end,
       'told', nullif(exists (select 1 from public.market_alerts a where a.want_id = w.id and a.kind = 'have' and a.from_id = auth.uid()), false))) x
     from public.market_wants w join public.market_profiles p on p.user_id = w.owner_id order by (w.owner_id is not distinct from auth.uid()) desc, w.created_at desc, w.key limit 1000) r $$;
 
@@ -553,13 +594,13 @@ begin
   insert into public.market_alerts (user_id, want_id, kind, item_id)
     with near as materialized (select w.id as want, i.id as item from public.market_wants w join public.market_items i on public.market_norm(i.name) = w.key and i.qty > 0 where w.owner_id = me and i.owner_id <> me)
     select me, w.id, 'match', v.id from near n join public.market_wants w on w.id = n.want join public.market_priced v on v.id = n.item
-    where v.is_open and v.qty > v.in_deck + v.held and not v.hidden and not v.proxy and public.market_can_sell(v.owner_id) and public.market_want_fits(w, v)
+    where v.is_open and v.qty > v.in_deck + v.held and not v.hidden and not v.is_proxy and public.market_can_sell(v.owner_id) and public.market_want_fits(w, v)
     on conflict do nothing;
   return (select coalesce(jsonb_agg(x), '[]') from (
     select jsonb_strip_nulls(jsonb_build_object('id', a.id, 'kind', a.kind, 'want_id', w.id, 'name', w.name, 'at', a.created_at, 'unseen', nullif(a.seen_at is null, false),
-      'who', case a.kind when 'have' then f.display_name else o.display_name end, 'slug', s.slug, 'stall', s.name,
+      'who', case a.kind when 'have' then f.display_name else o.display_name end, 'who_id', coalesce(v.owner_id, a.from_id), 'slug', s.slug, 'stall', s.name,
       'item', a.item_id, 'card_id', coalesce(v.card_id, w.card_id), 'set', v.set_code, 'cn', v.cn, 'finish', v.finish, 'cond', v.condition, 'est', nullif(v.est and v.price_override is null, false), 'price', coalesce(v.price_override, round(v.value * v.price_pct / 100, 2)),
-      'gone', case when a.kind = 'match' then nullif(not (v.is_open and v.qty > v.in_deck + v.held and not v.hidden), false) end)) x
+      'gone', case when a.kind = 'match' then nullif(not (v.is_open and v.qty > v.in_deck + v.held and not v.hidden and not v.is_proxy), false) end)) x
     from public.market_alerts a join public.market_wants w on w.id = a.want_id left join public.market_priced v on v.id = a.item_id left join public.market_profiles o on o.user_id = v.owner_id
       left join public.market_profiles f on f.user_id = a.from_id left join public.market_stalls s on s.owner_id = coalesce(v.owner_id, a.from_id) and s.is_open
     where a.user_id = me order by a.created_at desc, w.key limit 200) r);
@@ -576,6 +617,37 @@ begin
   insert into public.market_alerts (user_id, want_id, kind, from_id) values (w.owner_id, w.id, 'have', me) on conflict do nothing;
 end $$;
 
+-- ---------- messages ----------
+create function public.market_threads() returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(x order by x->>'at' desc), '[]') from (
+    select jsonb_strip_nulls(jsonb_build_object('id', m.other, 'who', p.display_name, 'slug', s.slug, 'last', left(m.body, 140), 'at', m.created_at, 'mine', m.from_id = auth.uid(),
+      'unread', (select count(*) from public.market_messages u where u.to_id = auth.uid() and u.from_id = m.other and u.read_at is null))) x
+    from (select distinct on (o.other) o.* from (select t.*, case when t.from_id = auth.uid() then t.to_id else t.from_id end as other from public.market_messages t where auth.uid() in (t.from_id, t.to_id)) o order by o.other, o.id desc) m
+    join public.market_profiles p on p.user_id = m.other left join public.market_stalls s on s.owner_id = m.other and s.is_open) q $$;
+
+create function public.market_messages_with(p_user uuid) returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare me uuid := (public.market_me()).user_id; p public.market_profiles;
+begin
+  select * into p from public.market_profiles where user_id = p_user;
+  if not found or p_user = me then raise exception 'That person isn''t here any more.'; end if;
+  return jsonb_strip_nulls(jsonb_build_object('who', p.display_name, 'slug', (select slug from public.market_stalls where owner_id = p_user and is_open),
+    'list', (select coalesce(jsonb_agg(jsonb_build_object('id', m.id::text, 'mine', m.from_id = me, 'body', m.body, 'at', m.created_at, 'about', m.about) order by m.id), '[]')
+      from (select * from public.market_messages x where least(x.from_id, x.to_id) = least(me, p_user) and greatest(x.from_id, x.to_id) = greatest(me, p_user) order by x.id desc limit 400) m)));
+end $$;
+
+create function public.market_send(p_to uuid, p_body text, p_about jsonb default null) returns void language plpgsql security definer set search_path = '' as $$
+declare me uuid := (public.market_me()).user_id; t text := left(btrim(coalesce(p_body, '')), 1000);
+begin
+  if p_to is null or p_to = me or not exists (select 1 from public.market_profiles where user_id = p_to) then raise exception 'That person isn''t here any more.'; end if;
+  if t = '' then raise exception 'Write something first.'; end if;
+  if (select count(*) from public.market_messages where from_id = me and created_at > now() - interval '10 minutes') >= 80 then raise exception 'You''re sending a lot of messages. Wait 10 minutes, then carry on.'; end if;
+  insert into public.market_messages (from_id, to_id, body, about) values (me, p_to, t, case when jsonb_typeof(p_about) = 'object' then p_about end);
+  update public.market_messages set read_at = now() where to_id = me and from_id = p_to and read_at is null;
+end $$;
+
+create function public.market_read_thread(p_user uuid) returns void language sql security definer set search_path = '' as $$
+  update public.market_messages set read_at = now() where to_id = auth.uid() and from_id = p_user and read_at is null $$;
+
 -- ---------- used by the market-sync function only ----------
 create function public.market_missing_cards(p_limit int, p_owner uuid) returns setof uuid language sql stable security definer set search_path = '' as $$
   select distinct i.card_id from public.market_items i left join public.market_cards c on c.id = i.card_id
@@ -584,11 +656,11 @@ create function public.market_price_queue(p_limit int) returns table (card_id uu
   select q.card_id, q.finish, q.name, q.set_name, q.cn from (
     select i.card_id, i.finish, max(i.name) as name, max(i.set_name) as set_name, max(i.cn) as cn, min(p.checked_at) as at, max(case i.finish when 'normal' then coalesce(c.usd, c.usd_foil) else coalesce(c.usd_foil, c.usd_etched, c.usd) end) as usd
     from public.market_items i left join public.market_prices p on p.card_id = i.card_id and p.finish = i.finish left join public.market_cards c on c.id = i.card_id
-    where i.qty > 0 and not i.proxy group by 1, 2) q
+    where i.qty > 0 and not coalesce(i.proxy_tag, i.proxy) group by 1, 2) q
   where q.at is null or q.at < now() - interval '14 days' order by q.at nulls first, q.usd desc nulls last limit p_limit $$;
 create function public.market_price_left() returns int language sql stable security definer set search_path = '' as $$
   select count(*)::int from (select distinct i.card_id, i.finish from public.market_items i left join public.market_prices p on p.card_id = i.card_id and p.finish = i.finish
-    where i.qty > 0 and not i.proxy and (p.card_id is null or p.checked_at < now() - interval '14 days')) q $$;
+    where i.qty > 0 and not coalesce(i.proxy_tag, i.proxy) and (p.card_id is null or p.checked_at < now() - interval '14 days')) q $$;
 create function public.market_lease(p_seconds int) returns boolean language sql security definer set search_path = '' as $$
   with u as (update public.market_settings set busy_until = now() + make_interval(secs => p_seconds) where coalesce(busy_until, '-infinity') < now() and coalesce(blocked_until, '-infinity') < now() returning 1) select exists (select 1 from u) $$;
 
@@ -602,7 +674,8 @@ end $$;
 -- market_norm is used by indexes, so anyone who can update a row must be able to run it.
 grant execute on function public.market_norm(text) to anon, authenticated;
 grant execute on function public.market_row(), public.market_stall(text), public.market_card_data(uuid[]), public.market_search(text), public.market_board() to anon, authenticated;
-grant execute on function public.market_save_profile(text), public.market_save_stall(text, text, text, text, jsonb, int, boolean), public.market_dibs(jsonb, text), public.market_set_claims(uuid[], text), public.market_sell(uuid, int, text, numeric),
+grant execute on function public.market_save_profile(text), public.market_save_stall(text, text, text, text, jsonb, int, boolean, jsonb), public.market_dibs(jsonb, text), public.market_set_claims(uuid[], text), public.market_sell(uuid, int, text, numeric),
   public.market_my_claims(), public.market_import(jsonb, boolean), public.market_set_condition(uuid, text, int), public.market_set_in_deck(jsonb),
   public.market_save_trade(uuid, uuid, text, jsonb, jsonb, numeric, text), public.market_answer_trade(uuid, boolean),
-  public.market_save_wants(jsonb), public.market_my_alerts(), public.market_seen_alerts(), public.market_have(uuid) to authenticated;
+  public.market_save_wants(jsonb), public.market_my_alerts(), public.market_seen_alerts(), public.market_have(uuid),
+  public.market_claim_price(uuid, numeric), public.market_threads(), public.market_messages_with(uuid), public.market_send(uuid, text, jsonb), public.market_read_thread(uuid) to authenticated;

@@ -2,30 +2,39 @@ import type { Card, Cond, Finish } from '../lib/card';
 import type { CrestSpec } from '../ui/Crest';
 import type { DeckEntry, ImportRow } from '../lib/files';
 
-export interface StallInfo { slug: string; name: string; blurb: string; area: string; crest: CrestSpec; pct: number; open: boolean; owner: string; owner_id: string; mine: boolean; imported_at: string | null }
-export interface StallCard { slug: string; name: string; blurb: string; area: string; crest: CrestSpec; pct: number; owner: string; cards: number; top: string[] }
+/** Card art behind a stall's name. y is how far down the art to look, 0 to 100. The artist is always named beside it. */
+export interface BannerArt { id: string; name: string; artist: string; y: number }
+export interface StallInfo { slug: string; name: string; blurb: string; area: string; crest: CrestSpec; pct: number; open: boolean; owner: string; owner_id: string; mine: boolean; imported_at: string | null; banner?: BannerArt | null }
+export interface StallCard { slug: string; name: string; blurb: string; area: string; crest: CrestSpec; pct: number; owner: string; cards: number; top: string[]; banner?: BannerArt | null }
 export interface Item {
   id: string; card_id: string; name: string; set: string; set_name: string; cn: string; rarity: string; finish: Finish; cond: Cond; lang: string;
-  signed?: boolean; altered?: boolean; misprint?: boolean; proxy?: boolean; hidden?: boolean;
+  signed?: boolean; altered?: boolean; misprint?: boolean; hidden?: boolean;
+  /** Not a real copy. Listed with a tag; it has no Face to Face value, so its price is whatever the seller sets. */
+  proxy?: boolean;
   qty: number; in_deck?: number; held?: number; value: number; price: number; est?: boolean; override?: number; handle?: string; added?: string; checked?: boolean;
 }
 export interface StallData { stall: StallInfo; items: Item[]; dibs: { item: string; qty: number; who: string }[] }
-export interface CardRef { card_id: string; name: string; set: string; cn: string; finish: Finish; cond: Cond }
+export interface CardRef { card_id: string; name: string; set: string; cn: string; finish: Finish; cond: Cond; proxy?: boolean }
 export type ClaimStatus = 'held' | 'sold' | 'cleared' | 'cancelled' | 'traded' | 'expired';
-export interface Claim { id: string; item: string | null; role: 'seller' | 'buyer'; who: string; slug: string | null; qty: number; price: number; est: boolean; status: ClaimStatus; note: string; card: CardRef; at: string; updated: string; /** When unanswered dibs lapse. */ expires: string; area?: string | null; short?: boolean }
+export interface Claim { id: string; item: string | null; role: 'seller' | 'buyer'; who: string; who_id?: string | null; slug: string | null; qty: number; price: number; /** The price before the seller changed it. */ was?: number; est: boolean; status: ClaimStatus; note: string; card: CardRef; at: string; updated: string; /** When unanswered dibs lapse. */ expires: string; area?: string | null; short?: boolean }
 export interface Deck { id: string; name: string; entries: DeckEntry[]; updated_at?: string }
-export interface Line { item_id?: string; card_id: string; name: string; set: string; cn: string; finish: Finish; cond: Cond; qty: number; value: number; est?: boolean }
+export interface Line { item_id?: string; card_id: string; name: string; set: string; cn: string; finish: Finish; cond: Cond; qty: number; value: number; est?: boolean; proxy?: boolean; /** Market value for its condition, so a value set by hand shows as such to both sides. */ face?: number }
 /** Always from the signed-in member's side. cash > 0: you pay. */
 export interface Trade { id: string; partner_id: string | null; partner: string; give: Line[]; get: Line[]; give_total: number; get_total: number; cash: number; note: string; status: 'proposed' | 'done' | 'declined' | 'cancelled'; my_turn: boolean; updated: string }
 export interface Person { id: string; name: string; slug?: string }
-export interface StallForm { name: string; slug: string; blurb: string; area: string; crest: CrestSpec; pct: number; open: boolean }
+export interface StallForm { name: string; slug: string; blurb: string; area: string; crest: CrestSpec; pct: number; open: boolean; banner?: BannerArt | null }
+/** The card a message is about. */
+export interface About { card_id: string; name: string; set: string; cn: string; finish: Finish; slug?: string; item?: string }
+/** A conversation, newest line first in the list. id is the other person. */
+export interface Thread { id: string; who: string; slug?: string; last: string; at: string; mine: boolean; unread: number }
+export interface Message { id: string; mine: boolean; body: string; at: string; about?: About }
 
 export interface Found extends Item { slug: string; stall: string; area?: string; crest: CrestSpec; mine?: boolean; dibs_by?: string }
 export type WantFinish = 'any' | 'normal' | 'foil';
 export interface WantForm { name: string; card_id?: string; set?: string; cn?: string; finish?: WantFinish; min_cond?: Cond; max_price?: number | null; note?: string }
 /** A post on the ISO board. have = copies the reader owns. told = the reader already said so. */
-export interface Want { id: string; who: string; mine?: boolean; name: string; card_id?: string; set?: string; cn?: string; finish: WantFinish; min_cond: Cond; max_price?: number; note?: string; at: string; have?: number; told?: boolean }
-export interface Alert { id: string; kind: 'match' | 'have'; want_id: string; name: string; at: string; unseen?: boolean; who: string; slug?: string; stall?: string; item?: string; card_id?: string; set?: string; cn?: string; finish?: Finish; cond?: Cond; est?: boolean; price?: number; gone?: boolean }
+export interface Want { id: string; who: string; who_id?: string; mine?: boolean; name: string; card_id?: string; set?: string; cn?: string; finish: WantFinish; min_cond: Cond; max_price?: number; note?: string; at: string; have?: number; told?: boolean }
+export interface Alert { id: string; kind: 'match' | 'have'; want_id: string; name: string; at: string; unseen?: boolean; who: string; who_id?: string; slug?: string; stall?: string; item?: string; card_id?: string; set?: string; cn?: string; finish?: Finish; cond?: Cond; est?: boolean; price?: number; gone?: boolean }
 
 /** Everything the market needs from a backend. SupabaseApi is the real one; DemoApi keeps it all in memory. */
 export interface MarketApi {
@@ -40,12 +49,18 @@ export interface MarketApi {
   syncCards(): Promise<{ done: number; left: number }>;
   syncPrices(): Promise<{ left: number; busy?: boolean; stopped?: string }>;
   setCondition(id: string, cond: Cond, count: number): Promise<void>;
-  setItem(id: string, p: { price_override?: number | null; hidden?: boolean }): Promise<void>;
+  setItem(id: string, p: { price_override?: number | null; hidden?: boolean; proxy?: boolean }): Promise<void>;
   sell(id: string, qty: number, buyer: string, price: number): Promise<void>;
   dibs(items: { id: string; qty: number }[], note: string): Promise<{ placed: number; short: { name: string; want: number; got: number }[] }>;
   claims(): Promise<Claim[]>;
   /** 'held' on current dibs gives them 14 more days. */
   setClaims(ids: string[], status: 'held' | 'sold' | 'cleared' | 'cancelled'): Promise<void>;
+  /** Seller changes what someone owes for a card they've claimed or bought. */
+  setClaimPrice(id: string, price: number): Promise<void>;
+  threads(): Promise<Thread[]>;
+  messages(person: string): Promise<{ who: string; slug?: string; list: Message[] }>;
+  send(person: string, body: string, about?: About): Promise<void>;
+  readThread(person: string): Promise<void>;
   decks(): Promise<Deck[]>;
   saveDeck(d: { id?: string; name: string; entries: DeckEntry[] }): Promise<void>;
   deleteDeck(id: string): Promise<void>;

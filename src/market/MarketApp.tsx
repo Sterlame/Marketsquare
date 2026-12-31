@@ -23,7 +23,7 @@ export interface MarketAppProps {
   /** 'dark' is the default. 'parchment' is the same design for a light page. */
   theme?: 'dark' | 'parchment';
 }
-const TABS = [['/', 'Market', 'cart'], ['/iso', 'ISO', 'spyglass'], ['/dibs', 'My dibs', 'seal'], ['/mine', 'My stall', 'chest'], ['/trades', 'Trades', 'scales'], ['/inbox', 'Inbox', 'letter']] as const;
+const TABS = [['/', 'Market', 'stall'], ['/iso', 'ISO', 'spyglass'], ['/dibs', 'My dibs', 'seal'], ['/mine', 'My stall', 'chest'], ['/trades', 'Trades', 'scales'], ['/inbox', 'Inbox', 'letter']] as const;
 
 /** The whole market. It brings its own styles, and gets its user, router and backend from the host app. */
 export function MarketApp({ api, user, path, navigate, onSignIn, theme = 'dark' }: MarketAppProps) {

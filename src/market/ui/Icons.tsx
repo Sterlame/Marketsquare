@@ -1,17 +1,27 @@
-import type { ReactNode } from 'react';
+import { useId } from 'react';
 
-/* Small painted-brass icons, drawn for this app to sit beside Gathering Grounds' own set.
-   To use the site's artwork instead, return an <img> from Icon for each name. */
-const O = '#170d05', D = '#70481a', M = '#b9812f', H = '#f0c767', L = '#ffeeb5', RED = '#8e2714', RL = '#cf4f2e', P = '#ecd9ab', PD = '#bb9a5e', W = '#6b4120', WL = '#96622f';
-const wheel = (x: number, y: number, r: number) => <><circle cx={x} cy={y} r={r} fill={D} /><circle cx={x} cy={y} r={r - 1.9} fill={O} stroke="none" /><path d={`M${x - r + 1} ${y}h${2 * r - 2}M${x} ${y - r + 1}v${2 * r - 2}`} stroke={H} strokeWidth="1.3" /><circle cx={x} cy={y} r="1.5" fill={H} stroke="none" /></>;
-const SHAPES = {
-  cart: <><path d="M7 12l2-6 5-2 4 3 5-1 2 6z" fill={RED} /><path d="M9.6 7l3.9-1.6 1.5 6H8.500z" fill={RL} stroke="none" /><circle cx="19.5" cy="9.5" r="2.6" fill={H} /><path d="M3 12h23l-2.5 9H6z" fill={W} /><path d="M4.5 13.300h19.900l-.6 2H5z" fill={WL} stroke="none" /><path d="M11 13v7.500M18.5 13v7.5" stroke={M} strokeWidth="1.7" /><path d="M25 14.500l5.5-3.5" stroke={O} strokeWidth="4" /><path d="M25 14.500l5.5-3.5" stroke={M} strokeWidth="2" />{wheel(10, 23.5, 5.2)}{wheel(21.5, 24.5, 4)}</>,
-  spyglass: <g transform="rotate(-36 16 16)"><path d="M1 12.800h3v6.400H1z" fill={H} /><path d="M4 13.500h8v5H4z" fill={M} /><path d="M4 13.900h8v1.400H4z" fill={L} stroke="none" /><path d="M12 12h9v8h-9z" fill={W} /><path d="M12 12.600h9v1.900h-9z" fill={WL} stroke="none" /><path d="M11 11.300h2.600v9.400H11z" fill={H} /><path d="M21 10h7v12h-7z" fill={M} /><path d="M21.5 10.800h6v2.300h-6z" fill={L} stroke="none" /><path d="M27.5 8.600h3v14.800h-3z" fill={H} /></g>,
-  seal: <><path d="M8 5h17v19H8z" fill={P} /><path d="M8.8 6.500h2v17h-2z" fill={PD} stroke="none" /><path d="M13 11h9M13 14.500h9M13 18h4" stroke={D} strokeWidth="1.4" /><rect x="5" y="2.5" width="23" height="5" rx="2.5" fill={P} /><path d="M7.5 4h18" stroke="#fff8e0" strokeWidth="1.2" /><rect x="4" y="22.5" width="21" height="5" rx="2.5" fill={PD} /><path d="M19.5 24l-1.5 6.5 3.5-1.7 3.5 1.7-1.5-6.500z" fill={RED} /><circle cx="21.5" cy="20.5" r="5.3" fill={RED} /><circle cx="21.5" cy="20.5" r="2.9" fill={RL} stroke="none" /><path d="M20 20.700l1.2 1.3 2-2.7" stroke={L} strokeWidth="1.3" /></>,
-  chest: <><path d="M3 14c0-6 3-9 7-9h12c4 0 7 3 7 9z" fill={W} /><path d="M5 12c.5-3.5 2.5-5.3 5.2-5.300h11.600c2.7 0 4.7 1.8 5.2 5.300z" fill={WL} stroke="none" /><path d="M3 14h26v13H3z" fill={W} /><path d="M4 18.500h24M4 22.800h24" stroke={O} strokeWidth="1" opacity=".6" /><path d="M7 5.800c-2 1.2-2.5 4-2.5 8.200V27H8V5.300zM25 5.800c2 1.2 2.5 4 2.5 8.200V27H24V5.300z" fill={M} /><path d="M3 12.800h26v3.400H3z" fill={H} /><path d="M3.8 13.500h24.4" stroke={L} strokeWidth="1" /><path d="M12.5 11.500h7v8.500l-3.5 2-3.5-2z" fill={H} /><circle cx="16" cy="15.5" r="1.5" fill={O} stroke="none" /><path d="M16 16v2.7" stroke={O} strokeWidth="1.5" /></>,
-  scales: <><path d="M14.7 5h2.600v20h-2.600z" fill={M} /><path d="M15 6h.9v18H15z" fill={L} stroke="none" /><path d="M9 28.500c0-3 3-4.5 7-4.500s7 1.5 7 4.500z" fill={H} /><path d="M6.5 10.500L3 19.500M6.5 10.500l3.5 9M25.5 8.500L22 17.500M25.5 8.500l3.5 9" stroke={M} strokeWidth="1.2" /><path d="M4.5 11.300L27.5 7.4" stroke={O} strokeWidth="4.6" /><path d="M4.5 11.300L27.5 7.4" stroke={H} strokeWidth="2.4" /><path d="M1.5 19.500h10c0 3-2 5-5 5s-5-2-5-5z" fill={M} /><path d="M20.5 17.500h10c0 3-2 5-5 5s-5-2-5-5z" fill={M} /><path d="M2.5 20.300h8M21.5 18.300h8" stroke={L} strokeWidth="1.2" /><circle cx="16" cy="4.6" r="2.5" fill={H} /></>,
-  letter: <><path d="M3 8h26v18H3z" fill={P} /><path d="M4 25l9.500-8.500M28 25l-9.500-8.500" stroke={PD} strokeWidth="1.600" /><path d="M3 8h26L16 19.500z" fill="#fff4d2" /><circle cx="16" cy="18.500" r="4.600" fill={RED} /><circle cx="16" cy="18.500" r="2.400" fill={RL} stroke="none" /></>,
-  lantern: <><path d="M11.5 7a4.5 4.5 0 019 0" stroke={O} strokeWidth="4" /><path d="M11.5 7a4.5 4.5 0 019 0" stroke={M} strokeWidth="1.8" /><path d="M10 10l2.5-3.500h7L22 10z" fill={H} /><path d="M9 10h14l-1.5 15h-11z" fill="#5a2c08" /><path d="M10.5 11.500h11l-1.2 12h-8.600z" fill="#f08a24" stroke="none" /><path d="M16 12.500c3 3.3 3.6 5 3.6 6.800a3.6 3.6 0 01-7.2 0c0-1.8 2.1-3 3.6-6.800z" fill="#ffd75a" stroke="none" /><path d="M16 17.300c1.3 1.5 1.6 2.2 1.6 3.200a1.6 1.6 0 01-3.2 0c0-1 .8-1.6 1.6-3.200z" fill="#fff8d6" stroke="none" /><path d="M12.8 10.500l.8 14M19.2 10.500l-.8 14" stroke={D} strokeWidth="1.3" /><path d="M8 25h16v3.500H8z" fill={M} /><path d="M9 25.900h14" stroke={L} strokeWidth="1" /></>,
-} satisfies Record<string, ReactNode>;
-export type IconName = keyof typeof SHAPES;
-export const Icon = ({ name, size = 32 }: { name: IconName; size?: number }) => <svg className="gg-icon" width={size} height={size} viewBox="0 0 32 32" fill="none" stroke={O} strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">{SHAPES[name]}</svg>;
+/* Engraved brass: one metal, lit from above like the corners on the card slots. Each icon is a silhouette (d) with lines cut
+   into it (cut), and sometimes a boss drawn over the top. To use other artwork, return an <img> from Icon for each name. */
+interface Glyph { d: string; cut: string; /** cut is brass wire, not a groove */ wire?: boolean; boss?: string; mark?: string; turn?: number }
+const GLYPHS = {
+  stall: { d: 'M9 7H39L45 20v2a4.2 4.2 0 0 1-8.4 0 4.2 4.2 0 0 1-8.4 0 4.2 4.2 0 0 1-8.4 0 4.2 4.2 0 0 1-8.4 0A4.2 4.2 0 0 1 3 22v-2zM7 29h4.5v3.5h25V29H41v14h-4.5v-5.5h-25V43H7z', cut: 'M15 7L11.4 20v3M21 7L19.8 20v3M27 7l1.2 13v3M33 7l3.6 13v3' },
+  spyglass: { d: 'M2 19.5h9v9H2zM12.5 17.5h12v13h-12zM26 15h14v18H26zM41.5 13H46v22h-4.5z', cut: 'M15 17.5v13M29.5 15v18', turn: -38 },
+  seal: { d: 'M10 4h27a4 4 0 0 1 0 8h-2v18.5a8.5 8.5 0 0 0-4 13.5H11a4 4 0 0 1 0-8h2V12h-3a4 4 0 0 1 0-8zM36 32a6.8 6.8 0 1 1 0 13.6A6.8 6.8 0 0 1 36 32z', cut: 'M18 18h12M18 23.5h12M18 29h7M13 12h22', boss: 'M36 32a6.8 6.8 0 1 1 0 13.6A6.8 6.8 0 0 1 36 32z', mark: 'M33 38.8l2.2 2.2 3.8-4.4' },
+  chest: { d: 'M4 22.5C4 13 8 8.5 14.5 8.5h19C40 8.5 44 13 44 22.5zM4 25h15v3.5l5 4 5-4V25h15v16H4zM21 21.5h6V27l-3 2.5-3-2.5z', cut: 'M12 9v13.5M36 9v13.5M12 25v16M36 25v16', boss: 'M21 21.5h6V27l-3 2.5-3-2.5z' },
+  scales: { d: 'M22.3 10h3.4v27h-3.4zM13 43c0-4.5 5-6 11-6s11 1.5 11 6zM5 11.5h38v3.3H5zM24 3.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM1.5 27h17c0 5-4 7.5-8.5 7.5S1.5 32 1.5 27zM29.5 27h17c0 5-4 7.5-8.5 7.5S29.5 32 29.5 27z', cut: 'M10 14.5L3.5 27M10 14.5L16.5 27M38 14.5L31.5 27M38 14.5L44.5 27', wire: true },
+  letter: { d: 'M4 10h40v28H4zM24 21.5a6 6 0 1 1 0 12 6 6 0 0 1 0-12z', cut: 'M4.5 10.5L19 24M43.5 10.5L29 24M4.5 37.5L18.5 28.5M43.5 37.5L29.5 28.5', boss: 'M24 21.5a6 6 0 1 1 0 12 6 6 0 0 1 0-12z' },
+  lantern: { d: 'M17.5 11a6.5 6.5 0 0 1 13 0h-3.2a3.3 3.3 0 0 0-6.6 0zM14 11.5h20l2.5 5h-25zM14 18h20l-2.5 19.5h-15zM11.5 39h25v5h-25z', cut: 'M24 21.5c3.5 4 4.8 6.2 4.8 8.7a4.8 4.8 0 0 1-9.6 0c0-2.5 1.3-4.7 4.8-8.7z' },
+} satisfies Record<string, Glyph>;
+const GROOVE = '#4a2d0d', INK = '#1a1008', LIT = '#ffeeb8';
+export type IconName = keyof typeof GLYPHS;
+export function Icon({ name, size = 32 }: { name: IconName; size?: number }) {
+  const g: Glyph = GLYPHS[name], id = useId().replace(/:/g, ''), brass = `url(#${id})`;
+  return <svg className="gg-icon" width={size} height={size} viewBox="0 -1 48 50" fill="none" strokeLinejoin="round" aria-hidden="true">
+    <defs><linearGradient id={id} gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="44"><stop stopColor="#f6dd98" /><stop offset=".5" stopColor="#cfa04a" /><stop offset="1" stopColor="#8f6223" /></linearGradient></defs>
+    <g transform={g.turn ? `rotate(${g.turn} 24 24)` : undefined}>
+      <path d={g.d} fill={brass} stroke={INK} strokeWidth=".9" />
+      {g.wire ? <><path d={g.cut} stroke={INK} strokeWidth="3" /><path d={g.cut} stroke="#d9b25c" strokeWidth="1.5" /></> : <><path d={g.cut} transform="translate(.7 .9)" stroke={LIT} opacity=".75" /><path d={g.cut} stroke={GROOVE} strokeWidth="1.8" /></>}
+      {g.boss && <path d={g.boss} fill={brass} stroke={GROOVE} strokeWidth="1.8" />}{g.mark && <path d={g.mark} stroke={GROOVE} strokeWidth="2" />}
+    </g>
+  </svg>;
+}

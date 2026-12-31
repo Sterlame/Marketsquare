@@ -1,7 +1,7 @@
 // The whole market in memory, for trying it without a backend. Follows the same rules as the database.
 import { conditionValue, usdOf, type Card, type Cond } from '../lib/card';
 import { allocateDecks, normName, readDeck } from '../lib/files';
-import { STORES, type StoreCard } from '../lib/stores';
+import { cheapest, STORES, type StoreCard } from '../lib/stores';
 import { CARDS, ROWS } from './demoData';
 import * as scryfall from './scryfall';
 import type { About, Alert, Claim, Deck, Found, Item, Line, MarketApi, Message, StallForm, Trade, Want, WantFinish, WantForm } from './types';
@@ -85,6 +85,7 @@ export function createDemoApi(current: () => string | null): MarketApi {
       const s = STORES.find((x) => x.id === id)!; if (s.link_only) return []; const l = [...new Map(items.filter((r) => normName(r.name) === normName(name) && !r.proxy).map((r) => [r.card_id + r.finish, r])).values()], cut = { house: 1.12, stronghold: 0.98 }[id] || 1; await new Promise((r) => setTimeout(r, 350));
       return l.map((r): StoreCard => { const c = cards.get(r.card_id)!, nm = Math.round((r.nm || usdOf(c, r.finish) * RATE) * 100) / 100, p = Math.round(nm * cut * 10) / 10; return { set_name: c.sn, note: '', finish: r.finish, url: `https://${s.host}/`, card_id: r.card_id, set: c.s, cn: c.cn, buy: s.pays && nm >= 1 ? Math.round(nm * 0.65) : undefined, bulk: (s.pays && nm < 1) || undefined, shelf: (id.length + Math.round(nm)) % 3 ? [['NM', p, 2], ['LP', Math.round(p * 9) / 10, 1]] : [] }; });
     },
+    async storeStock(id, l) { await new Promise((r) => setTimeout(r, 500)); return l.map((w) => { const c = [...cards.values()].find((x) => normName(x.n) === normName(w.name)), n = w.name.length + id.length; if (!c || STORES.find((s) => s.id === id)!.link_only || n % 3 === 0) return null; const p = Math.round(Math.max(0.5, usdOf(c, 'normal') * RATE) * (id === 'house' ? 112 : 104)) / 100; return cheapest([{ set_name: c.sn, note: '', finish: 'normal', url: `https://${STORES.find((s) => s.id === id)!.host}/`, set: c.s, cn: c.cn, shelf: [['NM', p, 1], ['LP', Math.round(p * 90) / 100]] }], w); }); },
     board: async () => { const u = current(); return copy(wants.map((w): Want => ({ ...w, qty: w.qty || 1, max_price: w.max_price ?? undefined, who: names[w.owner], who_id: w.owner, mine: w.owner === u, have: (u && w.owner !== u && items.filter((r) => r.owner === u && fits(w, r)).reduce((t, r) => t + r.qty, 0)) || undefined, told: alerts.some((a) => a.want === w.id && a.from === u) })).sort((a, b) => Number(b.mine) - Number(a.mine) || (a.at < b.at ? 1 : -1))); },
     async saveWants(l) { const u = me(); for (const x of l) { const i = wants.findIndex((w) => w.owner === u && normName(w.name) === normName(x.name) && (w.set || '') === (x.set || '') && (w.cn || '') === (x.cn || '')), w = { ...x, id: i < 0 ? uid() : wants[i].id, owner: u, finish: x.finish || 'any', min_cond: x.min_cond || 'DMG', at: now() } as const; if (i < 0) wants.push(w); else wants[i] = w; } },
     async deleteWant(id) { wants = wants.filter((w) => w.id !== id); },

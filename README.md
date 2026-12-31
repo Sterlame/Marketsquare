@@ -5,7 +5,7 @@ Market stalls for Magic players, built to slot into the Merchant's Corner at Gat
 - **Stalls**: one per member, with its own link, crest, pickup area and pricing (a % of Face to Face, in CAD).
 - **Search**: by name, or `t:goblin mv<=3 cad<5`, plus a full filter menu.
 - **Market search**: one box looks for a card across every open stall.
-- **Shop a decklist**: paste a list and every stall gets searched, by lowest price or fewest stalls. Call dibs on the lot, and put what's missing on your ISO list.
+- **Shop a decklist**: paste a list and every stall gets searched, by lowest price or fewest stalls. Call dibs on the lot. Whatever no stall has gets checked at your local stores, and the rest can go on your ISO list.
 - **Sell to a store**: what each local store you switch on pays for a card, and what it has on the shelf.
 - **ISO board**: post cards you're after, one at a time or as a pasted list, with a printing, finish, condition or top price if you're picky. You get an alert when one turns up, and sellers can say "I have this".
 - **Dibs**: claimed cards fade out under a "Dibs by Alex" sticker. They run out after 14 days unless the seller holds them longer, clears them or marks them sold.

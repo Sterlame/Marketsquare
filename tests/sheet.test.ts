@@ -162,6 +162,14 @@ it('local store lookups: signed in only, kept for an hour, and a pause when a st
   await expect(S.api.storeCards('evil.example', 'Opt')).rejects.toThrow(/on the list/); expect(g.errors).toHaveLength(1);
 });
 
+it('store stock for a whole list: signed in, in order, kept for an hour, and partial when a store drops out', async () => {
+  let up = true; const { g, at, invite } = world((u, o) => { if (!u.includes('suggest.json')) return u.includes('.js') ? { code: 200, body: { title: 'Gamble [X]', handle: 'g', variants: [{ title: 'Near Mint', available: true, price: 1250 }] } } : web(u, o); if (!up || u.includes('Boom')) return { code: 500 }; return { code: 200, body: { resources: { results: { products: u.includes('Gamble') ? [{ title: 'Gamble [X]', type: 'MTG Single', handle: 'g', available: true, price_min: '12.50' }] : [] } } } }; }), S = at(), w = (name: string) => ({ name, finish: 'any' as const, min: 'DMG' as const });
+  await expect(S.api.storeStock('house', [w('Gamble')])).rejects.toThrow('Sign in first.'); await S.auth.join('Rowan', 'correct horse', invite); g.errors.length = 0;
+  expect((await S.api.storeStock('house', [w('Opt'), w('Gamble')])).map((x) => x && x.price)).toEqual([null, 12.5]); const n = g.fetched.length; await S.api.storeStock('house', [w('opt'), w('GAMBLE')]); expect(await S.api.storeStock('bastion', [w('Gamble')])).toEqual([null]); expect(g.fetched.length).toBe(n);
+  expect(await S.api.storeStock('house', [w('Bolt'), w('Boom'), w('Shock')])).toEqual([null]); await expect(S.api.storeStock('house', [w('Boom')])).rejects.toThrow(/isn’t answering/); expect(await S.api.storeStock('house', [w('Gamble')])).toHaveLength(1);
+  await expect(S.api.storeStock('evil', [w('Opt')])).rejects.toThrow(/on the list/);
+});
+
 it('two runs at once: a price check keeps what a card lookup saved meanwhile, and lost estimates are repaired', async () => {
   let during: (() => void) | null = null; const { g, at, invite } = world((u, o) => { if (u.includes('facetoface')) during?.(); return web(u, o); }), S = at(); mode = 'ok';
   await S.auth.join('Rowan', 'correct horse', invite); await S.api.saveStall({ name: 'Rowan', slug: 'rowan', blurb: '', area: '', crest, pct: 100, open: true }); await S.api.importItems(csv([['Unlisted', 1], ['Other', 1]]), true); await S.api.syncCards();

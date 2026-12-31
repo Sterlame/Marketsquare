@@ -4,7 +4,7 @@ import { allocateDecks, readCollection, readDeck, type Copy } from '../src/marke
 import { compactCard, conditionValue } from '../src/market/lib/card';
 import { compile, QueryError, type Entry } from '../src/market/lib/search';
 import { needsOf, planShop, SHOP } from '../src/market/lib/shop';
-import { askStore, fromBinder, fromConduct, offer, samePrinting, STORES } from '../src/market/lib/stores';
+import { askStock, askStore, fromBinder, fromConduct, offer, samePrinting, STORES } from '../src/market/lib/stores';
 import type { Found } from '../src/market/api/types';
 import { fromProduct, fromSearch, productHandle, slug } from '../supabase/functions/market-sync/f2f';
 
@@ -112,5 +112,14 @@ describe('local stores', () => {
     expect(asked.map((u) => u.replace(/.*(q=|products\/)/, ''))).toEqual(['Sol Ring', 'Sol Ring Commander Masters', 'Commander Masters.js', 'a.js', 'c.js']); expect(r.value.map((c) => c.set_name)).toEqual(['Commander Masters', 'a', 'c']);
   });
   it('fetches nothing from a link-only store', () => expect(askStore(bastion, 'Sol Ring', 'Commander Masters').next()).toEqual({ done: true, value: [] }));
+  it('finds the cheapest copy in stock without reading more pages than it needs', () => {
+    const go = (s: typeof house, w: object, answer: (u: string) => any) => { const asked: string[] = [], run = askStock(s, { name: 'Sol Ring', finish: 'any', min: 'DMG', ...w }); let r = run.next(); while (!r.done) { const u = decodeURIComponent(r.value); asked.push(u.replace(/.*(q=|products\/)/, '')); r = run.next(answer(u)); } return { asked, hit: r.value }; };
+    const p = (set: string, price_min: string, available = true) => ({ title: `Sol Ring [${set}]`, handle: set, type: 'MTG Single', available, price_min }), v = (title: string, price: number, available = true) => ({ title, price, available, sku: 'AAA-7-EN-NF-1' });
+    const pages: Record<string, any[]> = { a: [v('Near Mint', 300), v('Damaged', 100, false)], b: [v('Near Mint Foil', 900), v('Lightly Played', 250)], c: [v('Near Mint', 400)] };
+    const shop = (u: string) => (u.includes('suggest') ? { resources: { results: { products: [p('c', '4.00'), p('a', '1.00'), p('b', '2.50'), p('gone', '0.10', false)] } } } : { title: `Sol Ring [${/products\/(.*)\.js/.exec(u)![1]}]`, handle: 'h', variants: pages[/products\/(.*)\.js/.exec(u)![1]] });
+    expect(go(house, {}, shop)).toMatchObject({ asked: ['Sol Ring', 'a.js', 'b.js'], hit: { price: 2.5, cond: 'LP', set_name: 'b' } }); expect(go(house, { min: 'NM' }, shop).hit).toMatchObject({ price: 3 }); expect(go(house, { finish: 'foil' }, shop).hit).toMatchObject({ price: 9, finish: 'foil' });
+    expect(go(house, { set: 'zzz' }, shop).hit).toBe(null); expect(go(house, {}, () => null)).toEqual({ asked: ['Sol Ring'], hit: null }); expect(go(bastion, {}, shop)).toEqual({ asked: [], hit: null });
+    const c = askStock(hold, { name: 'Smothering Tithe', finish: 'any', min: 'DMG', set: 'RNA' }); c.next(); expect(c.next({ success: true, result: { listings: feed } }).value).toMatchObject({ price: 59.85, cond: 'HP', left: 2 });
+  });
   it('every login-only store says so', () => expect(STORES.filter((s) => !s.pays).map((s) => s.id)).toEqual(['bastion', 'house']));
 });

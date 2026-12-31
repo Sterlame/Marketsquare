@@ -1,7 +1,7 @@
 import type { Card, Cond, Finish } from '../lib/card';
 import type { CrestSpec } from '../ui/Crest';
 import type { DeckEntry, ImportRow } from '../lib/files';
-import type { StoreCard } from '../lib/stores';
+import type { StoreCard, Stock, StockWant } from '../lib/stores';
 
 /** Card art behind a stall's name. y is how far down the art to look, 0 to 100. The artist is always named beside it. */
 export interface BannerArt { id: string; name: string; artist: string; y: number }
@@ -81,6 +81,8 @@ export interface MarketApi {
   shop(names: string[]): Promise<Found[]>;
   /** One card at one local store (see lib/stores.ts), read from the store's own public pages. */
   storeCards(store: string, name: string, set_name?: string): Promise<StoreCard[]>;
+  /** The cheapest copy in stock at one store for a few cards at a time, in order, null for none. It can stop early: ask again for the rest. */
+  storeStock(store: string, wants: StockWant[]): Promise<(Stock | null)[]>;
   board(): Promise<Want[]>;
   saveWants(l: WantForm[]): Promise<void>;
   deleteWant(id: string): Promise<void>;

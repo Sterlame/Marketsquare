@@ -83,6 +83,7 @@ export function createSupabaseApi(db: SupabaseClient): MarketApi {
     answerTrade: (p_id, p_accept) => rpc('market_answer_trade', { p_id, p_accept }),
     search: (p_q) => rpc('market_search', { p_q }),
     shop: (p_names) => rpc('market_shop', { p_names }),
+    storeStock: (store, wants) => worker({ action: 'stock', store, wants }),
     storeCards: (store, name, set_name) => worker({ action: 'store', store, name, set_name }),
     board: () => rpc('market_board'),
     saveWants: (p) => rpc('market_save_wants', { p }),

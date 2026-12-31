@@ -2,7 +2,7 @@
 // It answers the same calls as the Supabase backend (see src/market/api/types.ts), so either one can sit behind the app.
 import { compactCard, conditionValue, usdOf, type Card, type Cond, type Finish } from '../src/market/lib/card';
 import { normName } from '../src/market/lib/files';
-import { askStore, STORES, type StoreCard } from '../src/market/lib/stores';
+import { askStock, askStore, STORES, type Stock, type Store, type StoreCard } from '../src/market/lib/stores';
 import { fromProduct, fromSearch, productHandle, searchText, type Price, type Printing } from '../supabase/functions/market-sync/f2f';
 
 declare const SpreadsheetApp: any, PropertiesService: any, LockService: any, CacheService: any, Utilities: any, UrlFetchApp: any, ContentService: any, ScriptApp: any;
@@ -480,21 +480,39 @@ function prices(ms: number) {
 function storeCards(me: Person, id: string, name: string, set_name: string): StoreCard[] {
   const s = STORES.find((x) => x.id === id), n = text(name, 200), set = text(set_name, 100), c = CacheService.getScriptCache(); if (!s || !n) { no('That store isn’t on the list.'); return []; }
   const k = `st:${s.id}:${hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, normName(n) + '|' + (s.kind === 'binder' ? set.toLowerCase() : ''), Utilities.Charset.UTF_8)).slice(0, 40)}`, old = c.get(k); if (old) return JSON.parse(old);
-  const down = `${s.name}’s site isn’t answering right now. Try again in a few minutes.`; if (c.get('down:' + s.id)) no(down);
-  tooMany('st:' + me.id, 90, 'That’s a lot of store lookups. Wait 10 minutes, then carry on.')();
-  const run = askStore(s, n, set); let x = run.next(), first = true;
+  notDown(s); tooMany('st:' + me.id, 90, 'That’s a lot of store lookups. Wait 10 minutes, then carry on.')();
+  const l = read(s, askStore(s, n, set)), j = JSON.stringify(l); if (j.length < 90000) c.put(k, j, 3600);
+  return l;
+}
+/** The cheapest copy in stock for a few cards at once. A whole deck comes here in small batches, and it stops early rather than keep a phone waiting. */
+function storeStock(me: Person, id: string, wants: any[]): (Stock | null)[] {
+  const s = STORES.find((x) => x.id === id), c = CacheService.getScriptCache(), end = Date.now() + 20000, out: (Stock | null)[] = []; if (!s || !Array.isArray(wants)) { no('That store isn’t on the list.'); return []; }
+  for (const v of wants.slice(0, 8)) {
+    if (out.length && Date.now() > end) break;
+    const w = { name: text(v?.name, 200), finish: pick(v?.finish, ['any', 'normal', 'foil'] as const, 'any'), min: pick(v?.min, CONDS, 'DMG'), set: text(v?.set, 10).toLowerCase() || undefined, cn: text(v?.cn, 12) || undefined };
+    if (!w.name) { out.push(null); continue; }
+    const k = `sk:${s.id}:${hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, [normName(w.name), w.finish, w.min, w.set, w.cn].join('|'), Utilities.Charset.UTF_8)).slice(0, 40)}`, old = c.get(k); if (old) { out.push(JSON.parse(old)); continue; }
+    try { notDown(s); tooMany('sk:' + me.id, 300, 'That’s a lot of cards to check. Wait 10 minutes, then carry on.')(); if (out.length) Utilities.sleep(300); const h = read(s, askStock(s, w)); c.put(k, JSON.stringify(h), 3600); out.push(h); }
+    catch (e) { if (out.length) break; throw e; } // hand over what's done; the next call gets the message
+  }
+  return out;
+}
+const down = (s: Store) => `${s.name}’s site isn’t answering right now. Try again in a few minutes.`;
+const notDown = (s: Store) => { if (CacheService.getScriptCache().get('down:' + s.id)) no(down(s)); };
+/** Fetch the pages a store lookup asks for, one at a time. */
+function read<T>(s: Store, run: Generator<string, T, any>): T {
+  let x = run.next(), first = true;
   try {
     while (!x.done) {
       if (!first) Utilities.sleep(300); first = false; // please keep this pause: these are small shops' ordinary pages
       const r = web(x.value), code = r.getResponseCode(); if (code !== 200 && code !== 404) throw new Error('answered ' + code);
       x = run.next(code === 404 ? null : JSON.parse(r.getContentText()));
     }
-  } catch (e: any) { console.error(s.id, e && e.message); c.put('down:' + s.id, '1', 300); no(down); }
-  const l = x.value as StoreCard[], j = JSON.stringify(l); if (j.length < 90000) c.put(k, j, 3600);
-  return l;
+  } catch (e: any) { console.error(s.id, e && e.message); CacheService.getScriptCache().put('down:' + s.id, '1', 300); no(down(s)); }
+  return x.value as T;
 }
 const SLOW: Record<string, (me: Person, ...a: any[]) => any> = {
-  storeCards,
+  storeCards, storeStock,
   syncCards(me) {
     rate(); return details(15000, me.id); // phones give up on an answer after about a minute
   },

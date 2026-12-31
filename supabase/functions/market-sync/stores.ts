@@ -30,6 +30,11 @@ export interface StoreCard {
   /** Copies for sale now: condition, price, and how many if the store says. */ shelf: [Cond, number, number?][];
 }
 
+/** A card someone wants to buy. `min` is the worst condition they'd take. */
+export interface StockWant { name: string; finish: 'any' | 'normal' | 'foil'; min: Cond; set?: string; cn?: string }
+/** The cheapest copy a store has that fits. */
+export interface Stock { price: number; cond: Cond; finish: Finish; set_name: string; note: string; url: string; left?: number }
+
 const plain = (s: unknown) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const key = (s: unknown) => plain(s).split(/\s*\/\/?\s*/)[0].toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim();
 const words = (s: unknown) => plain(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -46,7 +51,7 @@ export function fromConduct(listings: any, name: string, s: Store): StoreCard[] 
     const buy = Number(x.buyPrice) || 0, bulk = !!x.isBulk || !!x.buyCPM;
     return [{
       set_name: String(x.categoryName ?? ''), note: note.replace(/\b(foil|etched)\b/gi, '').replace(/\s+/g, ' ').trim(), finish: /etched/i.test(note) ? 'etched' : f.Finish === 'Foil' || /\bfoil\b/i.test(note) ? 'foil' : 'normal',
-      url: `https://${s.host}/store/item/${Number(x.inventoryID) || 0}`, card_id: UUID.exec(String(x.image))?.[0], buy: buy > 0 && !bulk ? buy : undefined, bulk: bulk || undefined,
+      url: `https://${s.host}/store/item/${Number(x.inventoryID) || 0}`, card_id: UUID.exec(String(x.image))?.[0], set: /magic_singles\/([a-z0-9]+)\//i.exec(String(x.image))?.[1].toLowerCase(), buy: buy > 0 && !bulk ? buy : undefined, bulk: bulk || undefined,
       shelf: (x.variants || []).flatMap((v: any): StoreCard['shelf'] => { const c = grade(v.name), p = Number(v.price), q = Number(v.quantity); return c && p > 0 && q > 0 ? [[c, p, q]] : []; }),
     }];
   });
@@ -64,15 +69,18 @@ export function fromBinder(p: any, name: string, s: Store): StoreCard[] {
   return [...by.values()];
 }
 
+/** A BinderPOS store's search: up to 10 printings of one card, ones in stock first. */
+function* singles(s: Store, name: string, t: string): Generator<string, any[], any> {
+  const j = yield `https://${s.host}/search/suggest.json?resources%5Btype%5D=product&resources%5Blimit%5D=10&resources%5Boptions%5D%5Bunavailable_products%5D=last&q=${encodeURIComponent(t)}`;
+  return (j?.resources?.results?.products || []).filter((p: any) => /single/i.test(p.type) && key(String(p.title).replace(/\s*[([].*$/, '')) === key(name));
+}
+
 /** Which web pages to read for one card. It hands back an address and gets the answer, so it runs the same in Apps Script and Deno. */
 export function* askStore(s: Store, name: string, set_name = ''): Generator<string, StoreCard[], any> {
   if (s.link_only) return [];
   const q = encodeURIComponent, front = name.split(' // ')[0];
   if (s.kind === 'conduct') { const j = yield `https://api.conductcommerce.com/v1/getProductListings?host=${s.host}&productTypeID=1&search=${q(front)}`; if (!j?.success) throw new Error('refused'); return fromConduct(j.result?.listings, name, s); }
-  const seen = new Map<string, any>(), look = function* (t: string): Generator<string, void, any> {
-    const j = yield `https://${s.host}/search/suggest.json?resources%5Btype%5D=product&resources%5Blimit%5D=10&resources%5Boptions%5D%5Bunavailable_products%5D=last&q=${q(t)}`;
-    for (const p of j?.resources?.results?.products || []) if (/single/i.test(p.type) && key(String(p.title).replace(/\s*[([].*$/, '')) === key(name)) seen.set(p.handle, p);
-  };
+  const seen = new Map<string, any>(), look = function* (t: string): Generator<string, void, any> { for (const p of yield* singles(s, name, t)) seen.set(p.handle, p); };
   const wanted = (p: any) => !!set_name && words(/\[([^\]]*)\]\s*$/.exec(p.title)?.[1]) === words(set_name);
   yield* look(front);
   if (set_name && ![...seen.values()].some(wanted)) yield* look(`${front} ${set_name}`);
@@ -80,6 +88,29 @@ export function* askStore(s: Store, name: string, set_name = ''): Generator<stri
   // Each product page has the real stock per condition. Read the asked-for set first, then others in stock.
   for (const p of [...seen.values()].filter((x) => x.available || wanted(x)).sort((a, b) => Number(wanted(b)) - Number(wanted(a))).slice(0, 6)) out.push(...fromBinder(yield `https://${s.host}/products/${q(p.handle)}.js`, name, s));
   return out;
+}
+
+const ORDER: Cond[] = ['NM', 'LP', 'MP', 'HP', 'DMG'];
+export function cheapest(l: StoreCard[], w: StockWant): Stock | null {
+  let r: Stock | null = null;
+  for (const x of l) {
+    if (w.finish !== 'any' && (w.finish === 'normal') !== (x.finish === 'normal')) continue;
+    if (w.set && (x.set !== w.set.toLowerCase() || (w.cn && x.cn && num(x.cn) !== num(w.cn)))) continue;
+    for (const [cond, price, left] of x.shelf) if (ORDER.indexOf(cond) <= ORDER.indexOf(w.min) && (!r || price < r.price)) r = { price, cond, finish: x.finish, set_name: x.set_name, note: x.note, url: x.url, left };
+  }
+  return r;
+}
+/** The cheapest copy in stock that fits, in as few pages as it takes: this runs for whole decks. Hands back addresses like askStore. */
+export function* askStock(s: Store, w: StockWant): Generator<string, Stock | null, any> {
+  if (s.link_only) return null;
+  if (s.kind === 'conduct') return cheapest(yield* askStore(s, w.name), w);
+  // Search results give a lowest price per printing, sold-out copies included. So read the cheapest printing first and stop once no other could beat it.
+  const low = (p: any) => Number(p.price_min) || 0, l = (yield* singles(s, w.name, w.name.split(' // ')[0])).filter((p) => p.available).sort((a, b) => low(a) - low(b)); let r: Stock | null = null;
+  for (const p of l.slice(0, 4)) {
+    if (r && low(p) >= r.price) break;
+    const x = cheapest(fromBinder(yield `https://${s.host}/products/${encodeURIComponent(p.handle)}.js`, w.name, s), w); if (x && (!r || x.price < r.price)) r = x;
+  }
+  return r;
 }
 
 /** The store's copy of one exact printing, or null when nothing is a sure match. */

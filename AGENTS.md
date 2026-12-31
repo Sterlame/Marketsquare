@@ -73,6 +73,7 @@ The icons in `ui/Icons.tsx` are engraved brass, one metal with cut lines, chosen
 - Crests are drawn from a fixed set of parts, never uploaded. `market_crest_ok` in SQL and `Crest.tsx` list the same shapes and patterns. `icon` can be `none`, and `size` (50 to 150) scales it.
 - A collection's total value is for its owner only. It's added up in the browser on My stall, and no function returns it. Keep it off the stall page, even for the owner, so that page matches what shoppers see.
 - `stores.ts` exists twice too, for the same reason. `askStore` is a generator that yields addresses and gets answers, because Apps Script can't wait on promises and Deno can't do without them. Keep its pauses and page limits: these are small shops.
+- `askStock` in `stores.ts` finds the cheapest copy in stock and runs for whole decks, so it reads as few pages as it can. The screen (`ui/Nearby.tsx`) sends 6 cards at a time and stops at 100. Answers are kept for an hour. Don't raise these without asking the stores.
 - Buy prices come only from pages a store shows to everyone. Don't call BinderPOS's private buylist endpoints.
 - `settle` in `server.ts`, `market_settle` in SQL and `settle` in `demo.ts` take copies off ISO posts after a sale or trade. The sale keeps what it took down (`iso` / `settled`) so an undo can put it back. Trades can't be undone, so they don't.
 - `lib/shop.ts` picks copies for a whole list. It runs in the browser on what `shop()` returns, so options change instantly.

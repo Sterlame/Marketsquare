@@ -7,6 +7,7 @@ import { deckText, normName, readDeck } from '../lib/files';
 import { costOf, needsOf, planShop, SHOP, spare, type Choice, type Miss, type Pick, type ShopOptions } from '../lib/shop';
 import { Crest } from '../ui/Crest';
 import { Art, CONDS, COND, CondTag, Empty, Field, Loading, Sheet, front, money, plural, printing, useBusy, useLoad, useMarket } from '../ui/bits';
+import { LocalStores, useNearby } from '../ui/Nearby';
 import { postMany } from './Iso';
 
 interface Kept { text: string; o: ShopOptions; own: boolean; on: boolean }
@@ -36,6 +37,9 @@ export function Shop() {
   const off = needs.filter((x) => choice[x.key]?.off), posted = new Set((board.data || []).map((w) => normName(w.name))), rest = misses.filter((m) => !posted.has(normName(m.need.name)));
   const ready = s.on && !!found.data && !!mine.data, tray = ready && n > 0 && !review;
   useEffect(() => { document.querySelector('.gg-market')?.classList.toggle('has-tray', tray); return () => document.querySelector('.gg-market')?.classList.remove('has-tray'); }, [tray]);
+  // What no stall can supply, looked up at the local stores.
+  const wanting = useMemo(() => misses.map((m) => ({ name: m.need.name, q: m.q, finish: m.need.s ? (m.need.f === 'normal' ? 'normal' as const : 'foil' as const) : o.finish, min: o.min_cond, set: m.need.s || undefined, cn: m.need.cn || undefined })), [misses, o]), near = useNearby(wanting, ready && signed && misses.length > 0);
+  const lone = near.done ? rest.filter((m) => !near.hits(wanting[misses.indexOf(m)]).length) : rest, some = lone.length < rest.length;
   const set = (k: string, c: Choice) => setChoice((v) => ({ ...v, [k]: { ...v[k], ...c } }));
   const start = (text = s.text) => { setChoice({}); setPlaced(0); setNoIso(false); up({ text, on: true }); window.scrollTo(0, 0); };
 
@@ -47,9 +51,9 @@ export function Shop() {
     const left = list.entries.flatMap((e) => { const k = normName(e.n), t = Math.min(e.q, got.get(k) || 0); got.set(k, (got.get(k) || 0) - t); return e.q > t ? [{ ...e, q: e.q - t }] : []; });
     setReview(false); setChoice({}); setPlaced(r.placed); up({ text: deckText(left) }); if (r.short.length) setShort(r.short); await found.reload(); window.scrollTo(0, 0);
   });
-  const post = () => (signed ? run(async () => {
-    await postMany(api, rest.map((m) => ({ name: m.need.name, qty: m.q, set: m.need.s, cn: m.need.cn, finish: (m.need.s ? (m.need.f === 'normal' ? 'normal' : 'foil') : o.finish) as WantFinish, min_cond: o.min_cond }))); await board.reload();
-  }, `${plural(rest.length, 'card')} added to your ISO list`) : signIn());
+  const post = (l: Miss[]) => (signed ? run(async () => {
+    await postMany(api, l.map((m) => ({ name: m.need.name, qty: m.q, set: m.need.s, cn: m.need.cn, finish: (m.need.s ? (m.need.f === 'normal' ? 'normal' : 'foil') : o.finish) as WantFinish, min_cond: o.min_cond }))); await board.reload();
+  }, `${plural(l.length, 'card')} added to your ISO list`) : signIn());
 
   const by = <div className="gg-chips" role="group" aria-label="How to choose"><button className="gg-chip" aria-pressed={o.by === 'price'} onClick={() => { setChoice({}); opt({ by: 'price' }); }}>Lowest price</button><button className="gg-chip" aria-pressed={o.by === 'stalls'} onClick={() => { setChoice({}); opt({ by: 'stalls' }); }}>Fewest stalls</button></div>;
   const check = (on: boolean, f: (v: boolean) => void, t: string, d?: string) => <label className="gg-check"><input type="checkbox" checked={on} onChange={(e) => f(e.target.checked)} /><span><b>{t}</b>{d && <><br /><span className="gg-dim">{d}</span></>}</span></label>;
@@ -80,9 +84,11 @@ export function Shop() {
         {l.map((p) => { const others = options.get(p.need.key)!.filter((f) => f.id !== p.f.id).length; return <div className="gg-item" key={p.need.key + p.f.id}><Art id={p.f.card_id} name={p.f.name} tiny /><div style={{ minWidth: 0 }}><b>{p.q > 1 && `${p.q} × `}{front(p.f.name)}</b><div className="gg-dim gg-small">{printing(p.f)} <CondTag c={p.f.cond} proxy={p.f.proxy} /></div><div className="gg-row" style={{ gap: 0 }}>{others > 0 && <button className="gg-btn quiet sm" style={{ paddingLeft: 0 }} onClick={() => setSwap(p)}>Swap, {plural(others, 'other')}</button>}<button className="gg-btn quiet sm" style={others ? undefined : { paddingLeft: 0 }} onClick={() => set(p.need.key, { off: true })}>Leave out</button></div></div><Price f={p.f} q={p.q} /></div>; })}</section>)}
       {off.length > 0 && <section className="gg-block"><h2 style={{ marginBottom: 8 }}>Left out</h2><div className="gg-chips">{off.map((x) => <button key={x.key} className="gg-chip" onClick={() => set(x.key, { off: false })}>{front(x.name)}, put back</button>)}</div></section>}
       {misses.length > 0 && <section className="gg-block"><h2>Not in the market</h2><p className="gg-dim gg-num" style={{ margin: '4px 0 10px' }}>{plural(misses.reduce((t, m) => t + m.q, 0), 'card')} still to find</p>
-        {(Object.keys(WHY) as Miss['why'][]).map((w) => { const l = misses.filter((m) => m.why === w); return l.length > 0 && <p key={w} style={{ marginBottom: 8, maxWidth: 'none' }}><b>{WHY[w]}:</b> {l.map((m) => (m.q > 1 ? m.q + ' ' : '') + front(m.need.name) + (rest.length > 0 && posted.has(normName(m.need.name)) ? ' (on your ISO list)' : '')).join(', ')}</p>; })}
-        {rest.length > 0 && !noIso ? <div className="gg-panel gg-stack" style={{ marginTop: 20 }}><h3>Would you like me to add the others to ISO?</h3><p className="gg-dim">You'll get an alert when someone lists one.{me.iso_auto !== false && " Each comes off your list by itself once you've bought or traded for it."}</p><div className="gg-row"><button className="gg-btn main" disabled={busy} onClick={post}>Add {plural(rest.length, 'card')} to ISO</button><button className="gg-btn quiet" onClick={() => setNoIso(true)}>No thanks</button></div></div>
-          : signed && board.data && !rest.length && <div className="gg-row gg-between gg-note" style={{ marginTop: 20 }}><span>These are all on your ISO list.</span><button className="gg-btn sm" onClick={() => go('/iso')}>See my list</button></div>}</section>}
+        {(Object.keys(WHY) as Miss['why'][]).map((w) => { const l = misses.filter((m) => m.why === w); return l.length > 0 && <p key={w} style={{ marginBottom: 8, maxWidth: 'none' }}><b>{WHY[w]}:</b> {l.map((m) => (m.q > 1 ? m.q + ' ' : '') + front(m.need.name) + (rest.length > 0 && posted.has(normName(m.need.name)) ? ' (on your ISO list)' : '')).join(', ')}</p>; })}</section>}
+      {misses.length > 0 && <LocalStores n={near} signed={signed} />}
+      {misses.length > 0 && <section className="gg-block">
+        {rest.length > 0 && !noIso ? <div className="gg-panel gg-stack"><h3>{lone.length ? 'Would you like me to add the others to ISO?' : 'Stores have the rest. Want them on ISO too?'}</h3><p className="gg-dim">You'll get an alert when someone lists one.{me.iso_auto !== false && " Each comes off your list by itself once you've bought or traded for it."}</p><div className="gg-row">{lone.length > 0 && <button className="gg-btn main" disabled={busy} onClick={() => post(lone)}>Add {some ? `the ${lone.length} nobody has` : `${plural(lone.length, 'card')} to ISO`}</button>}{some && <button className="gg-btn" disabled={busy} onClick={() => post(rest)}>Add {lone.length ? `all ${rest.length}` : `${plural(rest.length, 'card')} to ISO`}</button>}<button className="gg-btn quiet" onClick={() => setNoIso(true)}>No thanks</button></div></div>
+          : signed && board.data && !rest.length && <div className="gg-row gg-between gg-note"><span>These are all on your ISO list.</span><button className="gg-btn sm" onClick={() => go('/iso')}>See my list</button></div>}</section>}
     </>}
     {tray && <div className="gg-tray"><div className="gg-wrap"><div><b>{plural(n, 'card')} at {plural(stalls.size, 'stall')}</b><div className="gg-num">{cost(picks)} CAD</div></div><button className="gg-btn main" onClick={() => setReview(true)}>Call dibs</button></div></div>}
     {swap && <Sheet title={front(swap.need.name)} onClose={() => setSwap(null)}><div>{options.get(swap.need.key)!.map((f) => <button key={f.id} className="gg-item pick" aria-pressed={f.id === swap.f.id} onClick={() => { set(swap.need.key, { id: f.id }); setSwap(null); }}><Art id={f.card_id} name={f.name} tiny /><span><b>{f.stall}</b>{f.id === swap.f.id && <> <span className="gg-badge">Chosen</span></>}<br /><span className="gg-dim gg-small">{printing(f)} <CondTag c={f.cond} proxy={f.proxy} />{spare(f) > 1 && ` ${spare(f)} left`}</span></span><Price f={f} /></button>)}</div></Sheet>}

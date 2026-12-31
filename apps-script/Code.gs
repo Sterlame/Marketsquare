@@ -102,6 +102,7 @@ var Market = (() => {
   var plain = (s) => String(s != null ? s : "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   var key = (s) => plain(s).split(/\s*\/\/?\s*/)[0].toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
   var words = (s) => plain(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  var num = (s) => String(s != null ? s : "").toLowerCase().replace(/^0+(?=\d)/, "");
   var GRADES = [[/^(nm|near|mint)/i, "NM"], [/^(lp|light|sp\b|slight)/i, "LP"], [/^(mp|moderate)/i, "MP"], [/^(hp|heav|sleeve)/i, "HP"], [/^(dmg|damaged|poor)/i, "DMG"]];
   var grade = (s) => {
     var _a;
@@ -110,7 +111,7 @@ var Market = (() => {
   var UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/;
   function fromConduct(listings, name, s) {
     return (Array.isArray(listings) ? listings : []).flatMap((x) => {
-      var _a, _b, _c;
+      var _a, _b, _c, _d;
       const [title, ...rest] = String((_a = x == null ? void 0 : x.inventoryName) != null ? _a : "").split(" - "), note = rest.join(" "), f = (x == null ? void 0 : x.filterFields) || {};
       if (key(title) !== key(name) || Number(x.productTypeID) !== 1 || /Graded|\bScan|Non English|Art Series/i.test(x.categoryName) || f.Language && f.Language !== "English") return [];
       const buy = Number(x.buyPrice) || 0, bulk = !!x.isBulk || !!x.buyCPM;
@@ -120,6 +121,7 @@ var Market = (() => {
         finish: /etched/i.test(note) ? "etched" : f.Finish === "Foil" || /\bfoil\b/i.test(note) ? "foil" : "normal",
         url: `https://${s.host}/store/item/${Number(x.inventoryID) || 0}`,
         card_id: (_c = UUID.exec(String(x.image))) == null ? void 0 : _c[0],
+        set: (_d = /magic_singles\/([a-z0-9]+)\//i.exec(String(x.image))) == null ? void 0 : _d[1].toLowerCase(),
         buy: buy > 0 && !bulk ? buy : void 0,
         bulk: bulk || void 0,
         shelf: (x.variants || []).flatMap((v) => {
@@ -144,6 +146,11 @@ var Market = (() => {
     }
     return [...by.values()];
   }
+  function* singles(s, name, t) {
+    var _a, _b;
+    const j = yield `https://${s.host}/search/suggest.json?resources%5Btype%5D=product&resources%5Blimit%5D=10&resources%5Boptions%5D%5Bunavailable_products%5D=last&q=${encodeURIComponent(t)}`;
+    return (((_b = (_a = j == null ? void 0 : j.resources) == null ? void 0 : _a.results) == null ? void 0 : _b.products) || []).filter((p) => /single/i.test(p.type) && key(String(p.title).replace(/\s*[([].*$/, "")) === key(name));
+  }
   function* askStore(s, name, set_name = "") {
     var _a;
     if (s.link_only) return [];
@@ -154,9 +161,7 @@ var Market = (() => {
       return fromConduct((_a = j.result) == null ? void 0 : _a.listings, name, s);
     }
     const seen = /* @__PURE__ */ new Map(), look = function* (t) {
-      var _a2, _b;
-      const j = yield `https://${s.host}/search/suggest.json?resources%5Btype%5D=product&resources%5Blimit%5D=10&resources%5Boptions%5D%5Bunavailable_products%5D=last&q=${q(t)}`;
-      for (const p of ((_b = (_a2 = j == null ? void 0 : j.resources) == null ? void 0 : _a2.results) == null ? void 0 : _b.products) || []) if (/single/i.test(p.type) && key(String(p.title).replace(/\s*[([].*$/, "")) === key(name)) seen.set(p.handle, p);
+      for (const p of yield* singles(s, name, t)) seen.set(p.handle, p);
     };
     const wanted = (p) => {
       var _a2;
@@ -167,6 +172,28 @@ var Market = (() => {
     const out2 = [];
     for (const p of [...seen.values()].filter((x) => x.available || wanted(x)).sort((a, b) => Number(wanted(b)) - Number(wanted(a))).slice(0, 6)) out2.push(...fromBinder(yield `https://${s.host}/products/${q(p.handle)}.js`, name, s));
     return out2;
+  }
+  var ORDER = ["NM", "LP", "MP", "HP", "DMG"];
+  function cheapest(l, w) {
+    let r = null;
+    for (const x of l) {
+      if (w.finish !== "any" && w.finish === "normal" !== (x.finish === "normal")) continue;
+      if (w.set && (x.set !== w.set.toLowerCase() || w.cn && x.cn && num(x.cn) !== num(w.cn))) continue;
+      for (const [cond, price, left] of x.shelf) if (ORDER.indexOf(cond) <= ORDER.indexOf(w.min) && (!r || price < r.price)) r = { price, cond, finish: x.finish, set_name: x.set_name, note: x.note, url: x.url, left };
+    }
+    return r;
+  }
+  function* askStock(s, w) {
+    if (s.link_only) return null;
+    if (s.kind === "conduct") return cheapest(yield* askStore(s, w.name), w);
+    const low = (p) => Number(p.price_min) || 0, l = (yield* singles(s, w.name, w.name.split(" // ")[0])).filter((p) => p.available).sort((a, b) => low(a) - low(b));
+    let r = null;
+    for (const p of l.slice(0, 4)) {
+      if (r && low(p) >= r.price) break;
+      const x = cheapest(fromBinder(yield `https://${s.host}/products/${encodeURIComponent(p.handle)}.js`, w.name, s), w);
+      if (x && (!r || x.price < r.price)) r = x;
+    }
+    return r;
   }
 
   // supabase/functions/market-sync/f2f.ts
@@ -1137,17 +1164,56 @@ var Market = (() => {
     return { done: got.length, left: q.length - got.length, stopped };
   }
   function storeCards(me, id, name, set_name) {
-    const s = STORES.find((x2) => x2.id === id), n = text(name, 200), set = text(set_name, 100), c = CacheService.getScriptCache();
+    const s = STORES.find((x) => x.id === id), n = text(name, 200), set = text(set_name, 100), c = CacheService.getScriptCache();
     if (!s || !n) {
       no("That store isn’t on the list.");
       return [];
     }
     const k = `st:${s.id}:${hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, normName(n) + "|" + (s.kind === "binder" ? set.toLowerCase() : ""), Utilities.Charset.UTF_8)).slice(0, 40)}`, old = c.get(k);
     if (old) return JSON.parse(old);
-    const down = `${s.name}’s site isn’t answering right now. Try again in a few minutes.`;
-    if (c.get("down:" + s.id)) no(down);
+    notDown(s);
     tooMany("st:" + me.id, 90, "That’s a lot of store lookups. Wait 10 minutes, then carry on.")();
-    const run = askStore(s, n, set);
+    const l = read(s, askStore(s, n, set)), j = JSON.stringify(l);
+    if (j.length < 9e4) c.put(k, j, 3600);
+    return l;
+  }
+  function storeStock(me, id, wants) {
+    const s = STORES.find((x) => x.id === id), c = CacheService.getScriptCache(), end = Date.now() + 2e4, out2 = [];
+    if (!s || !Array.isArray(wants)) {
+      no("That store isn’t on the list.");
+      return [];
+    }
+    for (const v of wants.slice(0, 8)) {
+      if (out2.length && Date.now() > end) break;
+      const w = { name: text(v == null ? void 0 : v.name, 200), finish: pick(v == null ? void 0 : v.finish, ["any", "normal", "foil"], "any"), min: pick(v == null ? void 0 : v.min, CONDS, "DMG"), set: text(v == null ? void 0 : v.set, 10).toLowerCase() || void 0, cn: text(v == null ? void 0 : v.cn, 12) || void 0 };
+      if (!w.name) {
+        out2.push(null);
+        continue;
+      }
+      const k = `sk:${s.id}:${hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, [normName(w.name), w.finish, w.min, w.set, w.cn].join("|"), Utilities.Charset.UTF_8)).slice(0, 40)}`, old = c.get(k);
+      if (old) {
+        out2.push(JSON.parse(old));
+        continue;
+      }
+      try {
+        notDown(s);
+        tooMany("sk:" + me.id, 300, "That’s a lot of cards to check. Wait 10 minutes, then carry on.")();
+        if (out2.length) Utilities.sleep(300);
+        const h = read(s, askStock(s, w));
+        c.put(k, JSON.stringify(h), 3600);
+        out2.push(h);
+      } catch (e) {
+        if (out2.length) break;
+        throw e;
+      }
+    }
+    return out2;
+  }
+  var down = (s) => `${s.name}’s site isn’t answering right now. Try again in a few minutes.`;
+  var notDown = (s) => {
+    if (CacheService.getScriptCache().get("down:" + s.id)) no(down(s));
+  };
+  function read(s, run) {
     let x = run.next(), first = true;
     try {
       while (!x.done) {
@@ -1159,15 +1225,14 @@ var Market = (() => {
       }
     } catch (e) {
       console.error(s.id, e && e.message);
-      c.put("down:" + s.id, "1", 300);
-      no(down);
+      CacheService.getScriptCache().put("down:" + s.id, "1", 300);
+      no(down(s));
     }
-    const l = x.value, j = JSON.stringify(l);
-    if (j.length < 9e4) c.put(k, j, 3600);
-    return l;
+    return x.value;
   }
   var SLOW = {
     storeCards,
+    storeStock,
     syncCards(me) {
       rate();
       return details(15e3, me.id);
@@ -1211,11 +1276,11 @@ var Market = (() => {
       var _a;
       const a = Array.isArray(c.a) ? c.a : [], own = (o) => Object.prototype.hasOwnProperty.call(o, c.m) ? o[c.m] : void 0;
       try {
-        const read = own(READ), write = own(WRITE), account = own(ACCOUNT), slow = own(SLOW);
-        if (read) {
-          const r = rev(read.talk);
+        const read2 = own(READ), write = own(WRITE), account = own(ACCOUNT), slow = own(SLOW);
+        if (read2) {
+          const r = rev(read2.talk);
           if (c.r && c.r === r) return { ok: 1, same: 1 };
-          return { ok: 1, r, d: (_a = read.run(db, read.open ? person() : need(), ...a)) != null ? _a : null };
+          return { ok: 1, r, d: (_a = read2.run(db, read2.open ? person() : need(), ...a)) != null ? _a : null };
         }
         if (write) {
           const d = write(db, need(), ...a);

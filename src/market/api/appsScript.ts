@@ -97,6 +97,7 @@ export function createAppsScript(url: string, send: (body: string) => Promise<st
     answerTrade: (id, yes) => tell('answerTrade', id, yes),
     search: (q) => ask('search', [q]),
     shop: (names) => ask('shop', [names]),
+    storeStock: (id, l) => alone('storeStock', id, l),
     storeCards: (id, name, set) => alone('storeCards', id, name, set || ''),
     board: () => ask('board'),
     saveWants: (l) => tell('saveWants', l),

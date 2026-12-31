@@ -1,5 +1,5 @@
 // What the local stores pay for a card, side by side, and what each has on its shelf.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { conditionValue, type Card, type Cond, type Finish } from '../lib/card';
 import { normName } from '../lib/files';
@@ -21,6 +21,9 @@ export function Sell() {
   useEffect(() => { sellThis({ name: picked ? name : '', card_id: id || undefined, finish, cond }); }, [name, picked, id, finish, cond]);
   useEffect(() => { if (picked || !user) return; const t = setTimeout(() => api.suggest(name).then(setNames).catch(() => setNames([])), 230); return () => clearTimeout(t); }, [name, picked, api, user?.id]);
   useEffect(() => { if (!picked || !user) return; let live = true; setPrints([]); api.printings(name).then((l) => live && setPrints(l)).catch((e) => live && toast(errText(e))); return () => { live = false; }; }, [picked, name, api, user?.id]);
+  // Back from a store that hides its prices: ask for the one they just saw.
+  const trip = useRef<Store | null>(null);
+  useEffect(() => { const back = () => { if (document.visibilityState === 'visible' && trip.current) { setWrite(trip.current); trip.current = null; } }; document.addEventListener('visibilitychange', back); return () => document.removeEventListener('visibilitychange', back); }, []);
   const card = prints.find((c) => c.i === id), set = card?.sn || '', key = (s: Store) => [s.id, name, s.kind === 'binder' ? set : ''].join('|');
   const ready = !!user && picked && (!id || !!card);
   useEffect(() => {
@@ -51,11 +54,11 @@ export function Sell() {
       <div style={{ textAlign: 'right' }}>{r.pays != null ? <><b className="gg-price gg-num" style={{ fontSize: 22 }}>{money(r.pays)}</b>{s.pays ? <div className="gg-dim gg-small gg-num">or {money(r.pays * s.pays.credit)} store credit</div> : <div className="gg-dim gg-small">noted {day(r.n!.at)}</div>}</> : list.length ? <b className="gg-price gg-num">{list.length > 1 && list[0].buy !== list[list.length - 1].buy ? `${money(list[list.length - 1].buy!)} to ${money(list[0].buy!)}` : money(list[0].buy!)}</b> : !a.l && !a.err ? <span className="gg-dim" role="status">Looking</span> : null}</div></div>
     <div className="gg-stack" style={{ marginTop: 8 }}>
       {a.err ? <p className="gg-bad">{a.err}</p> : a.l && <div>
-        {s.pays ? card ? r.pays == null && <p>{one?.bulk ? 'They only buy this one at their bulk rate.' : one ? "They aren't buying this one right now." : "They don't list this printing."}</p> : !list.length && <p>They aren't buying this card right now.</p> : r.pays == null && <p>They show what they pay after you log in on their site.</p>}
+        {s.pays ? card ? r.pays == null && <p>{one?.bulk ? 'They only buy this one at their bulk rate.' : one ? "They aren't buying this one right now." : "They don't list this printing."}</p> : !list.length && <p>They aren't buying this card right now.</p> : r.pays == null && <p>They only show buy prices to people logged in on their site, and that login can't carry over to here. Look it up there, then note the price when you come back.</p>}
         {r.pays != null && face && face.value > 0 && <p className="gg-dim gg-num">{Math.round((r.pays / face.value) * 100)}% of Face to Face value</p>}
         <p className="gg-dim gg-small gg-num" style={{ marginTop: 4 }}>{shelf(r)}</p></div>}
       {list.length > 0 && <details><summary>By printing, near mint</summary>{list.map((x, i) => <button key={i} className="gg-item pick" style={{ gridTemplateColumns: '1fr auto' }} onClick={() => { if (x.card_id && prints.some((c) => c.i === x.card_id)) { setId(x.card_id); setFinish(x.finish); } }}><span><b>{x.set_name}</b><br /><span className="gg-dim gg-small">{[x.note, FIN[x.finish]].filter(Boolean).join(', ') || 'Regular'}</span></span><b className="gg-num">{money(x.buy!)}</b></button>)}</details>}
-      <div className="gg-row">{!s.pays && <button className="gg-btn sm" onClick={() => setWrite(s)}>{r.n ? 'Change the price I noted' : 'Note their price'}</button>}<a className="gg-btn sm" href={s.pays ? one?.url || `https://${s.host}/store/search/${encodeURIComponent(name)}` : s.buylist} target="_blank" rel="noopener noreferrer">{s.pays ? 'See it there' : 'Open their buylist'}<ExternalLink size={15} aria-hidden="true" /></a>{!s.pays && one && <a className="gg-btn sm quiet" href={one.url} target="_blank" rel="noopener noreferrer">See the card</a>}</div>
+      <div className="gg-row">{!s.pays && <button className="gg-btn sm" onClick={() => setWrite(s)}>{r.n ? 'Change the price I noted' : 'Note their price'}</button>}<a className="gg-btn sm" href={s.pays ? one?.url || `https://${s.host}/store/search/${encodeURIComponent(name)}` : s.buylist} target="_blank" rel="noopener noreferrer" onClick={() => { if (!s.pays) trip.current = s; }}>{s.pays ? 'See it there' : 'Open their buylist'}<ExternalLink size={15} aria-hidden="true" /></a>{!s.pays && one && <a className="gg-btn sm quiet" href={one.url} target="_blank" rel="noopener noreferrer">See the card</a>}</div>
     </div></section>; };
 
   return <div className="gg-wrap gg-narrow">

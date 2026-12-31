@@ -8,6 +8,8 @@ import { Iso } from './screens/Iso';
 import { Inbox, draft } from './screens/Inbox';
 import { MyDibs } from './screens/MyDibs';
 import { MyStall } from './screens/MyStall';
+import { Sell } from './screens/Sell';
+import { Shop } from './screens/Shop';
 import { Trades } from './screens/Trades';
 import './market.css';
 
@@ -15,7 +17,7 @@ export interface MarketAppProps {
   api: MarketApi;
   /** The signed-in member, or null. Only the id is used. */
   user: MarketUser | null;
-  /** Where we are inside the market: "/", "/s/<stall>", "/s/<stall>/<card>", "/iso", "/dibs", "/mine/<tab>", "/trades", "/inbox/<person>". */
+  /** Where we are inside the market: "/", "/s/<stall>", "/s/<stall>/<card>", "/shop", "/sell", "/iso", "/dibs", "/mine/<tab>", "/trades", "/inbox/<person>". */
   path: string;
   navigate: (to: string) => void;
   /** Send the visitor to the host's sign-in screen. */
@@ -52,11 +54,11 @@ export function MarketApp({ api, user, path, navigate, onSignIn, theme = 'dark' 
   const go = useCallback((to: string) => { navigate(to); window.scrollTo(0, 0); }, [navigate]);
   const poke = useCallback(() => setTick((n) => n + 1), []), dm = useCallback<Ctx['dm']>((person, about) => { if (!user) return onSignIn(); draft.to = person; draft.about = about; go('/inbox/' + person); }, [user, onSignIn, go]);
   const ctx = useMemo<Ctx>(() => ({ api, user, me: me || { name: null, slug: null }, path, go, dm, poke, signIn: onSignIn, toast: setMsg, refreshMe }), [dm, poke, api, user, me, path, go, onSignIn, refreshMe]);
-  const p = path.split('/').filter(Boolean), tab = p[0] === 's' || !p[0] ? '/' : '/' + p[0];
+  const p = path.split('/').filter(Boolean), tab = !p[0] || ['s', 'shop', 'sell'].includes(p[0]) ? '/' : '/' + p[0];
   const needName = user && me && !me.name && tab !== '/';
   return <MarketCtx.Provider value={ctx}><div className={'gg-market ' + theme}>
     <nav className="gg-nav" aria-label="Market"><div className="gg-wrap gg-tabs">{TABS.map(([to, t, I]) => { const n = to === '/mine' ? todo.sell : to === '/iso' ? todo.iso : to === '/trades' ? todo.trade : to === '/inbox' ? todo.msg : 0; return <button key={to} className="gg-tab" aria-current={tab === to ? 'page' : undefined} onClick={() => go(to)}><Icon name={I} />{t}{n > 0 && <span className="gg-badge">{n}</span>}</button>; })}</div></nav>
-    <main>{!me ? <div style={{ minHeight: '60vh' }} /> : needName ? <NameForm /> : tab === '/iso' ? <Iso /> : tab === '/dibs' ? <MyDibs /> : tab === '/mine' ? <MyStall tab={p[1] || ''} dibs={todo.sell} /> : tab === '/inbox' ? <Inbox who={p[1]} /> : tab === '/trades' ? <Trades rest={p.slice(1)} /> : p[0] === 's' && p[1] ? <Guard><Stall key={p[1]} slug={p[1]} card={p[2]} /></Guard> : <Row />}</main>
+    <main>{!me ? <div style={{ minHeight: '60vh' }} /> : needName ? <NameForm /> : tab === '/iso' ? <Iso /> : tab === '/dibs' ? <MyDibs /> : tab === '/mine' ? <MyStall tab={p[1] || ''} dibs={todo.sell} /> : tab === '/inbox' ? <Inbox who={p[1]} /> : tab === '/trades' ? <Trades rest={p.slice(1)} /> : p[0] === 's' && p[1] ? <Guard><Stall key={p[1]} slug={p[1]} card={p[2]} /></Guard> : p[0] === 'shop' ? <Guard><Shop /></Guard> : p[0] === 'sell' ? <Guard><Sell /></Guard> : <Row />}</main>
     <div ref={pop} className="gg-toast" {...({ popover: 'manual' } as any)}>{msg && <div role="status">{msg}</div>}</div>
   </div></MarketCtx.Provider>;
 }

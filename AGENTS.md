@@ -29,7 +29,7 @@ const api = createSupabaseApi(supabase); // once, at module level
 <MarketApp
   api={api}
   user={session ? { id: session.user.id } : null}
-  path={pathInsideTheMarket}                 // "/", "/s/<stall>", "/s/<stall>/<card>", "/iso", "/dibs", "/mine/<tab>", "/trades/...", "/inbox/<person>"
+  path={pathInsideTheMarket}                 // "/", "/s/<stall>", "/s/<stall>/<card>", "/shop", "/sell", "/iso", "/dibs", "/mine/<tab>", "/trades/...", "/inbox/<person>"
   navigate={(to) => navigate('/merchants-corner' + to)}
   theme="dark"                                // or "parchment" to sit on the site's light pages
   onSignIn={() => navigate('/auth?mode=signin&returnTo=' + encodeURIComponent(location.pathname))}
@@ -71,6 +71,10 @@ The icons in `ui/Icons.tsx` are engraved brass, one metal with cut lines, chosen
 - Trade lines carry `face`, the market value worked out by the backend, so a value typed by hand is visible to both sides.
 - Messages go through functions only. There's a limit of 80 in 10 minutes and no blocking yet: add that before opening the market beyond people who know each other.
 - Crests are drawn from a fixed set of parts, never uploaded. `market_crest_ok` in SQL and `Crest.tsx` list the same shapes and patterns.
+- `stores.ts` exists twice too, for the same reason. `askStore` is a generator that yields addresses and gets answers, because Apps Script can't wait on promises and Deno can't do without them. Keep its pauses and page limits: these are small shops.
+- Buy prices come only from pages a store shows to everyone. Don't call BinderPOS's private buylist endpoints.
+- `settle` in `server.ts`, `market_settle` in SQL and `settle` in `demo.ts` take copies off ISO posts after a sale or trade. The sale keeps what it took down (`iso` / `settled`) so an undo can put it back. Trades can't be undone, so they don't.
+- `lib/shop.ts` picks copies for a whole list. It runs in the browser on what `shop()` returns, so options change instantly.
 - `card.ts` exists twice, and `conditionValue` in it mirrors `market_calc` in SQL. Change them together. `npm test` checks the two files match.
 - Keep the pauses in `market-sync`. Scryfall allows two bulk requests a second, and Face to Face owes us nothing.
 - Run `npm run test:db` after any database change.

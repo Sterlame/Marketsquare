@@ -12,9 +12,9 @@ var Market = (() => {
   };
   var __copyProps = (to, from, except, desc) => {
     if (from && typeof from === "object" || typeof from === "function") {
-      for (let key of __getOwnPropNames(from))
-        if (!__hasOwnProp.call(to, key) && key !== except)
-          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+      for (let key2 of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key2) && key2 !== except)
+          __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
     }
     return to;
   };
@@ -92,6 +92,82 @@ var Market = (() => {
   var strip = (s) => String(s != null ? s : "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   var normName = (s) => strip(s).split(/\s*\/\/?\s*/)[0].toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
 
+  // src/market/lib/stores.ts
+  var STORES = [
+    { id: "bastion", name: "Bastion Games", where: "Chilliwack", host: "shop.bastiongames.ca", kind: "binder", buylist: "https://shop.bastiongames.ca/#buylist" },
+    { id: "house", name: "House of Cards", where: "Abbotsford and Cloverdale", host: "houseofcards.ca", kind: "binder", buylist: "https://houseofcards.ca/pages/sell-us-your-cards-for-cash-or-credit" },
+    // Grades and credit are from the store's BuyList policies page.
+    { id: "stronghold", name: "Magic Stronghold", where: "Vancouver", host: "www.magicstronghold.com", kind: "conduct", buylist: "https://www.magicstronghold.com/store/pages/BuyList%20-%20Store%20Policies", pays: { grades: { NM: 1, LP: 0.8, MP: 0.6, HP: 0.4, DMG: 0.1 }, credit: 1.25 } }
+  ];
+  var plain = (s) => String(s != null ? s : "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  var key = (s) => plain(s).split(/\s*\/\/?\s*/)[0].toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+  var words = (s) => plain(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  var GRADES = [[/^(nm|near|mint)/i, "NM"], [/^(lp|light|sp\b|slight)/i, "LP"], [/^(mp|moderate)/i, "MP"], [/^(hp|heav|sleeve)/i, "HP"], [/^(dmg|damaged|poor)/i, "DMG"]];
+  var grade = (s) => {
+    var _a;
+    return (_a = GRADES.find(([re]) => re.test(String(s)))) == null ? void 0 : _a[1];
+  };
+  var UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/;
+  function fromConduct(listings, name, s) {
+    return (Array.isArray(listings) ? listings : []).flatMap((x) => {
+      var _a, _b, _c;
+      const [title, ...rest] = String((_a = x == null ? void 0 : x.inventoryName) != null ? _a : "").split(" - "), note = rest.join(" "), f = (x == null ? void 0 : x.filterFields) || {};
+      if (key(title) !== key(name) || Number(x.productTypeID) !== 1 || /Graded|\bScan|Non English|Art Series/i.test(x.categoryName) || f.Language && f.Language !== "English") return [];
+      const buy = Number(x.buyPrice) || 0, bulk = !!x.isBulk || !!x.buyCPM;
+      return [{
+        set_name: String((_b = x.categoryName) != null ? _b : ""),
+        note: note.replace(/\b(foil|etched)\b/gi, "").replace(/\s+/g, " ").trim(),
+        finish: /etched/i.test(note) ? "etched" : f.Finish === "Foil" || /\bfoil\b/i.test(note) ? "foil" : "normal",
+        url: `https://${s.host}/store/item/${Number(x.inventoryID) || 0}`,
+        card_id: (_c = UUID.exec(String(x.image))) == null ? void 0 : _c[0],
+        buy: buy > 0 && !bulk ? buy : void 0,
+        bulk: bulk || void 0,
+        shelf: (x.variants || []).flatMap((v) => {
+          const c = grade(v.name), p = Number(v.price), q = Number(v.quantity);
+          return c && p > 0 && q > 0 ? [[c, p, q]] : [];
+        })
+      }];
+    });
+  }
+  function fromBinder(p, name, s) {
+    var _a, _b;
+    const m = /^(.*?)((?:\s*\([^)]*\))*)\s*\[([^\]]*)\]\s*$/.exec(String((_a = p == null ? void 0 : p.title) != null ? _a : ""));
+    if (!m || key(m[1]) !== key(name) || !Array.isArray(p.variants)) return [];
+    const note = [...m[2].matchAll(/\(([^)]*)\)/g)].map((x) => x[1]).filter((x) => !/^\d+$/.test(x)).join(", "), by = /* @__PURE__ */ new Map();
+    for (const v of p.variants) {
+      const c = grade(v.title), foil = /foil/i.test(v.title), finish = foil ? /etched/i.test(note + v.title) ? "etched" : "foil" : "normal";
+      if (!c) continue;
+      const sku = /^([A-Z0-9]+)-(.+)-[A-Z]{2,3}-[A-Z]{2}-\d$/.exec(String((_b = v.sku) != null ? _b : ""));
+      let r = by.get(finish);
+      if (!r) by.set(finish, r = { set_name: m[3], note, finish, url: `https://${s.host}/products/${encodeURIComponent(p.handle)}`, set: sku == null ? void 0 : sku[1].toLowerCase(), cn: sku == null ? void 0 : sku[2].toLowerCase(), shelf: [] });
+      if (v.available && Number(v.price) > 0) r.shelf.push([c, Number(v.price) / 100]);
+    }
+    return [...by.values()];
+  }
+  function* askStore(s, name, set_name = "") {
+    var _a;
+    const q = encodeURIComponent, front2 = name.split(" // ")[0];
+    if (s.kind === "conduct") {
+      const j = yield `https://api.conductcommerce.com/v1/getProductListings?host=${s.host}&productTypeID=1&search=${q(front2)}`;
+      if (!(j == null ? void 0 : j.success)) throw new Error("refused");
+      return fromConduct((_a = j.result) == null ? void 0 : _a.listings, name, s);
+    }
+    const seen = /* @__PURE__ */ new Map(), look = function* (t) {
+      var _a2, _b;
+      const j = yield `https://${s.host}/search/suggest.json?resources%5Btype%5D=product&resources%5Blimit%5D=10&resources%5Boptions%5D%5Bunavailable_products%5D=last&q=${q(t)}`;
+      for (const p of ((_b = (_a2 = j == null ? void 0 : j.resources) == null ? void 0 : _a2.results) == null ? void 0 : _b.products) || []) if (/single/i.test(p.type) && key(String(p.title).replace(/\s*[([].*$/, "")) === key(name)) seen.set(p.handle, p);
+    };
+    const wanted = (p) => {
+      var _a2;
+      return !!set_name && words((_a2 = /\[([^\]]*)\]\s*$/.exec(p.title)) == null ? void 0 : _a2[1]) === words(set_name);
+    };
+    yield* look(front2);
+    if (set_name && ![...seen.values()].some(wanted)) yield* look(`${front2} ${set_name}`);
+    const out2 = [];
+    for (const p of [...seen.values()].filter((x) => x.available || wanted(x)).sort((a, b) => Number(wanted(b)) - Number(wanted(a))).slice(0, 6)) out2.push(...fromBinder(yield `https://${s.host}/products/${q(p.handle)}.js`, name, s));
+    return out2;
+  }
+
   // supabase/functions/market-sync/f2f.ts
   var strip2 = (s) => String(s != null ? s : "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   var slug = (s) => strip2(s).toLowerCase().replace(/['’"“”.]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -152,7 +228,7 @@ var Market = (() => {
   var pick = (v, l, or) => l.includes(v) ? v : or;
   var CONDS = ["NM", "LP", "MP", "HP", "DMG"];
   var FINISHES = ["normal", "foil", "etched"];
-  var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  var UUID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   var props = () => PropertiesService.getScriptProperties();
   var Table = class {
     constructor(book2, tab, label) {
@@ -380,10 +456,10 @@ var Market = (() => {
     const r = db.people.get(p[0]);
     return r && r.v === Number(p[1]) ? r : null;
   }
-  var tooMany = (key, max, say2 = "Too many tries. Wait 10 minutes, then try again.") => {
-    const c = CacheService.getScriptCache(), n = Number(c.get(key) || 0);
+  var tooMany = (key2, max, say2 = "Too many tries. Wait 10 minutes, then try again.") => {
+    const c = CacheService.getScriptCache(), n = Number(c.get(key2) || 0);
     if (n >= max) no(say2);
-    return () => c.put(key, String(n + 1), 600);
+    return () => c.put(key2, String(n + 1), 600);
   };
   var goodKey = (k) => /^[0-9a-f]{64}$/.test(String(k)) ? String(k) : no("That password didn’t come through. Try again.");
   var byName = (db, n) => db.people.list.find((p) => normName(p.name) === normName(String(n != null ? n : "")));
@@ -401,8 +477,8 @@ var Market = (() => {
   };
   var free = (db, r) => r.qty > r.in_deck + db.held(r.id);
   var shown = (r) => r.qty > 0 && !r.hidden;
-  var art = (b) => b && UUID.test(b.id) ? { id: b.id, name: text(b.name, 200), artist: text(b.artist, 100), y: Math.min(100, Math.max(0, Math.round(Number(b.y)) || 0)) } : null;
-  var about = (x) => x && UUID.test(x.card_id) ? { card_id: x.card_id, name: text(x.name, 200), set: text(x.set, 10), cn: text(x.cn, 12), finish: pick(x.finish, FINISHES, "normal"), slug: text(x.slug, 60) || void 0, item: text(x.item, 40) || void 0 } : void 0;
+  var art = (b) => b && UUID2.test(b.id) ? { id: b.id, name: text(b.name, 200), artist: text(b.artist, 100), y: Math.min(100, Math.max(0, Math.round(Number(b.y)) || 0)) } : null;
+  var about = (x) => x && UUID2.test(x.card_id) ? { card_id: x.card_id, name: text(x.name, 200), set: text(x.set, 10), cn: text(x.cn, 12), finish: pick(x.finish, FINISHES, "normal"), slug: text(x.slug, 60) || void 0, item: text(x.item, 40) || void 0 } : void 0;
   var pair = (a, b) => [a, b].sort().join("_");
   var out = (db, r, s, own) => {
     var _a;
@@ -435,7 +511,34 @@ var Market = (() => {
       checked: own ? p.checked : void 0
     };
   };
-  var fits = (db, w, r, s) => r.qty > 0 && !r.proxy && normName(r.name) === normName(w.name) && (!w.set || w.set === r.set && (!w.cn || w.cn === r.cn)) && (w.finish === "any" || w.finish === "normal" === (r.finish === "normal")) && CONDS.indexOf(r.cond) <= CONDS.indexOf(w.min_cond) && (!s || w.max_price == null || db.priced(r, s).price <= w.max_price);
+  var covers = (w, r) => !r.proxy && normName(r.name) === normName(w.name) && (!w.set || w.set === r.set && (!w.cn || w.cn === r.cn)) && (w.finish === "any" || w.finish === "normal" === (r.finish === "normal")) && CONDS.indexOf(r.cond) <= CONDS.indexOf(w.min_cond);
+  var fits = (db, w, r, s) => r.qty > 0 && covers(w, r) && (!s || w.max_price == null || db.priced(r, s).price <= w.max_price);
+  var dropWant = (db, id) => {
+    db.wants.drop(id);
+    db.haves.list.filter((h) => h.want === id).forEach((h) => db.haves.drop(h.id));
+  };
+  function settle(db, person, card, n) {
+    const p = person ? db.people.get(person) : null, did = [];
+    if (!p || p.keepIso) return void 0;
+    const l = db.wants.list.filter((w) => w.owner === p.id && covers(w, card)).sort((a, b) => Number(!!b.set) - Number(!!a.set) || (a.at < b.at ? -1 : 1));
+    for (const w of l) {
+      if (!n) break;
+      const have = w.qty || 1, k = Math.min(n, have);
+      n -= k;
+      did.push({ w: { ...w }, n: k });
+      if (k === have) dropWant(db, w.id);
+      else w.qty = have - k;
+    }
+    return did.length ? did : void 0;
+  }
+  function unsettle(db, k) {
+    for (const { w, n } of k.iso || []) {
+      const now = db.wants.get(w.id);
+      if (now) now.qty = Math.min(999, (now.qty || 1) + n);
+      else if (!db.wants.list.some((x) => x.owner === w.owner && normName(x.name) === normName(w.name) && x.set === w.set && x.cn === w.cn)) db.wants.put({ ...w, qty: n });
+    }
+    delete k.iso;
+  }
   function lines(db, l, owner) {
     if (!Array.isArray(l) || l.length > 200) no("A trade can have up to 200 lines a side.");
     return l.map((x) => {
@@ -477,6 +580,7 @@ var Market = (() => {
       addClaim(db, r, owner, { buyer: to, buyer_name: toName, qty: x.qty, price: x.value, status: "traded", trade });
     }
   }
+  var found = (db, r, s, me) => ({ ...out(db, r, s, false), slug: s.slug, stall: s.name, area: s.area || void 0, crest: s.crest, mine: s.id === (me == null ? void 0 : me.id) || void 0, dibs_by: db.held(r.id) ? [...new Set(db.claims.list.filter((c) => c.item === r.id && db.live(c)).map((c) => c.buyer_name))].join(", ") : void 0 });
   var READ = {
     row: { open: true, run: (db) => db.stalls.list.filter((s) => s.open).map((s) => {
       const l = db.items(s.id).filter(shown);
@@ -502,9 +606,14 @@ var Market = (() => {
     search: { open: true, run: (db, me, q) => {
       const k = normName(q);
       if (k.length < 2) return [];
-      const l = db.stalls.list.filter((s) => s.open).flatMap((s) => db.items(s.id).filter((r) => shown(r) && normName(r.name).includes(k)).map((r) => ({ ...out(db, r, s, false), slug: s.slug, stall: s.name, area: s.area || void 0, crest: s.crest, mine: s.id === (me == null ? void 0 : me.id) || void 0, dibs_by: db.held(r.id) ? [...new Set(db.claims.list.filter((c) => c.item === r.id && db.live(c)).map((c) => c.buyer_name))].join(", ") : void 0 })));
+      const l = db.stalls.list.filter((s) => s.open).flatMap((s) => db.items(s.id).filter((r) => shown(r) && normName(r.name).includes(k)).map((r) => found(db, r, s, me)));
       const rank = (x) => normName(x.name) === k ? 0 : normName(x.name).startsWith(k) ? 1 : 2, open = (x) => x.qty > (x.in_deck || 0) + (x.held || 0) ? 0 : 1;
       return l.sort((a, b) => rank(a) - rank(b) || open(a) - open(b) || a.name.localeCompare(b.name) || Number(!!a.proxy) - Number(!!b.proxy) || a.value - b.value).slice(0, 120);
+    } },
+    shop: { open: true, run: (db, me, names) => {
+      const want = new Set((Array.isArray(names) ? names : []).slice(0, 500).map((n) => normName(String(n))));
+      want.delete("");
+      return db.stalls.list.filter((s) => s.open && s.id !== (me == null ? void 0 : me.id)).flatMap((s) => db.items(s.id).filter((r) => shown(r) && want.has(normName(r.name))).map((r) => found(db, r, s, me))).slice(0, 5e3);
     } },
     board: { open: true, run: (db, me) => {
       const own = me && db.stalls.get(me.id) ? db.items(me.id) : [];
@@ -516,6 +625,7 @@ var Market = (() => {
           who_id: w.owner,
           mine: w.owner === (me == null ? void 0 : me.id) || void 0,
           name: w.name,
+          qty: w.qty || 1,
           card_id: w.card_id || void 0,
           set: w.set || void 0,
           cn: w.cn || void 0,
@@ -531,7 +641,7 @@ var Market = (() => {
     } },
     me: { open: true, run: (db, me) => {
       var _a, _b;
-      return { name: (_a = me == null ? void 0 : me.name) != null ? _a : null, slug: me && ((_b = db.stalls.get(me.id)) == null ? void 0 : _b.slug) || null };
+      return { name: (_a = me == null ? void 0 : me.name) != null ? _a : null, slug: me && ((_b = db.stalls.get(me.id)) == null ? void 0 : _b.slug) || null, iso_auto: me ? !me.keepIso : void 0, stores: me == null ? void 0 : me.stores };
     } },
     claims: { run: (db, me) => db.claims.list.filter((k) => k.seller === me.id || k.buyer === me.id).map((k) => {
       var _a, _b;
@@ -584,6 +694,13 @@ var Market = (() => {
     return l.sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 200);
   }
   var WRITE = {
+    saveSettings(_db, me, x) {
+      if (x && "iso_auto" in x) {
+        if (x.iso_auto === false) me.keepIso = 1;
+        else delete me.keepIso;
+      }
+      if (Array.isArray(x == null ? void 0 : x.stores)) me.stores = STORES.map((s) => s.id).filter((i) => x.stores.includes(i));
+    },
     saveStall(db, me, f) {
       var _a, _b, _c, _d;
       const s = { name: text(f.name, 60), slug: text(f.slug, 60).toLowerCase(), blurb: text(f.blurb, 200), area: text(f.area, 60), pct: Math.round(Number(f.pct)), open: !!f.open }, c = f.crest || {};
@@ -593,23 +710,23 @@ var Market = (() => {
       db.stalls.put({ id: me.id, ...s, crest: { shape: c.shape, pattern: c.pattern, a: c.a, b: c.b, ink: c.ink, icon: c.icon }, banner: f.banner === void 0 ? (_b = (_a = db.stalls.get(me.id)) == null ? void 0 : _a.banner) != null ? _b : null : art(f.banner), imported_at: (_d = (_c = db.stalls.get(me.id)) == null ? void 0 : _c.imported_at) != null ? _d : null });
     },
     importItems(db, me, rows, keepSold) {
-      const s = stallOf(db, me), key = (r) => [r.card_id, r.finish, r.src, r.lang, +!!r.signed, +!!r.altered, +!!r.misprint, +(!!r.proxy !== !!r.flip)].join("|"), inc = /* @__PURE__ */ new Map();
+      const s = stallOf(db, me), key2 = (r) => [r.card_id, r.finish, r.src, r.lang, +!!r.signed, +!!r.altered, +!!r.misprint, +(!!r.proxy !== !!r.flip)].join("|"), inc = /* @__PURE__ */ new Map();
       if (!Array.isArray(rows) || !rows.length) no("The file had no cards in it.");
       if (rows.length > 2e4) no("That file is too big. The limit is 20,000 rows.");
       for (const x of rows) {
         const qty = Math.round(Number(x.qty)), name = text(x.name, 200);
-        if (!(qty > 0) || !name || !UUID.test(x.card_id)) continue;
+        if (!(qty > 0) || !name || !UUID2.test(x.card_id)) continue;
         const cond = pick(x.cond, CONDS, "NM"), r = { card_id: x.card_id, name, set: text(x.set, 10).toLowerCase(), set_name: text(x.set_name, 100), cn: text(x.cn, 12), rarity: text(x.rarity, 12), finish: pick(x.finish, FINISHES, "normal"), cond, src: cond, lang: text(x.lang, 8) || "en", signed: !!x.signed, altered: !!x.altered, misprint: !!x.misprint, proxy: !!x.proxy, qty, added: text(x.added, 30) };
-        const o = inc.get(key(r));
+        const o = inc.get(key2(r));
         if (o) {
           o.qty += qty;
           if (r.added && r.added < o.added) o.added = r.added;
-        } else inc.set(key(r), r);
+        } else inc.set(key2(r), r);
       }
       if (!inc.size) no("The file had no cards in it.");
       const have = db.items(me.id), groups = /* @__PURE__ */ new Map(), sales = /* @__PURE__ */ new Map();
       let kept = 0;
-      for (const r of have) groups.set(key(r), [...groups.get(key(r)) || [], r]);
+      for (const r of have) groups.set(key2(r), [...groups.get(key2(r)) || [], r]);
       for (const k of db.claims.list) if (k.seller === me.id && (k.status === "sold" || k.status === "traded") && !k.done) sales.set(k.item, [...sales.get(k.item) || [], k]);
       for (const [k, r] of inc) {
         const g = groups.get(k) || [], sold = g.flatMap((x) => sales.get(x.id) || []), n = sold.reduce((t, x) => t + x.qty, 0), cur = g.reduce((t, x) => t + x.qty, 0);
@@ -719,6 +836,8 @@ var Market = (() => {
         if (!k || k.status === "held" && !db.live(k)) continue;
         if (to === "cancelled" ? k.buyer !== me.id || k.status !== "held" : k.seller !== me.id || !(k.status === "held" || k.status === "sold" && to === "held")) continue;
         const r = db.items(k.seller).find((x) => x.id === k.item);
+        if (to === "sold") k.iso = settle(db, k.buyer, k.card, k.qty);
+        else if (k.status === "sold") unsettle(db, k);
         if (r && to === "sold") {
           take(r, k.qty);
           db.touch(k.seller);
@@ -811,7 +930,10 @@ var Market = (() => {
       if (x.partner_id && !o || (o == null ? void 0 : o.id) === me.id || !name) no("Choose who you’re trading with.");
       const give = lines(db, x.give, me.id), get = lines(db, x.get, (o == null ? void 0 : o.id) || null), id = uid();
       db.trades.put({ id, a: me.id, b: (o == null ? void 0 : o.id) || null, an: me.name, bn: name, give, get, give_total: sum(give), get_total: sum(get), cash, note, status: o ? "proposed" : "done", turn: (o == null ? void 0 : o.id) || null, updated: iso() });
-      if (!o) hand(db, id, give, me.id, null, name);
+      if (!o) {
+        hand(db, id, give, me.id, null, name);
+        get.forEach((x2) => settle(db, me.id, x2, x2.qty));
+      }
     },
     answerTrade(db, me, id, yes) {
       const t = db.trades.get(id);
@@ -823,6 +945,8 @@ var Market = (() => {
         if (t.turn !== me.id) no("The other person has to accept this one.");
         hand(db, t.id, t.give, t.a, t.b, t.bn);
         hand(db, t.id, t.get, t.b, t.a, t.an);
+        t.give.forEach((x) => settle(db, t.b, x, x.qty));
+        t.get.forEach((x) => settle(db, t.a, x, x.qty));
         t.status = "done";
       } else t.status = t.turn === me.id ? "declined" : "cancelled";
       t.turn = null;
@@ -835,15 +959,13 @@ var Market = (() => {
         if (!name) continue;
         if (max != null && !(max > 0 && max < 1e6)) no("That top price doesn’t look right.");
         const old = db.wants.list.find((w) => w.owner === me.id && normName(w.name) === normName(name) && w.set === set && w.cn === cn);
-        db.wants.put({ id: (old == null ? void 0 : old.id) || uid(), owner: me.id, name, card_id: UUID.test(x.card_id) ? x.card_id : (old == null ? void 0 : old.card_id) || "", set, cn, finish: pick(x.finish, ["any", "normal", "foil"], "any"), min_cond: pick(x.min_cond, CONDS, "DMG"), max_price: max, note: text(x.note, 200), at: (old == null ? void 0 : old.at) || iso() });
+        db.wants.put({ id: (old == null ? void 0 : old.id) || uid(), owner: me.id, name, card_id: UUID2.test(x.card_id) ? x.card_id : (old == null ? void 0 : old.card_id) || "", set, cn, finish: pick(x.finish, ["any", "normal", "foil"], "any"), min_cond: pick(x.min_cond, CONDS, "DMG"), max_price: max, note: text(x.note, 200), at: (old == null ? void 0 : old.at) || iso(), qty: Math.min(999, Math.max(1, Math.round(Number(x.qty)) || 1)) });
       }
       if (db.wants.list.filter((w) => w.owner === me.id).length > 500) no("You can have up to 500 cards on your ISO list. Remove some first.");
     },
     deleteWant(db, me, id) {
       var _a;
-      if (((_a = db.wants.get(id)) == null ? void 0 : _a.owner) !== me.id) return;
-      db.wants.drop(id);
-      db.haves.list.filter((h) => h.want === id).forEach((h) => db.haves.drop(h.id));
+      if (((_a = db.wants.get(id)) == null ? void 0 : _a.owner) === me.id) dropWant(db, id);
     },
     have(db, me, id) {
       const w = db.wants.get(id);
@@ -1013,7 +1135,38 @@ var Market = (() => {
     }
     return { done: got.length, left: q.length - got.length, stopped };
   }
+  function storeCards(me, id, name, set_name) {
+    const s = STORES.find((x2) => x2.id === id), n = text(name, 200), set = text(set_name, 100), c = CacheService.getScriptCache();
+    if (!s || !n) {
+      no("That store isn’t on the list.");
+      return [];
+    }
+    const k = `st:${s.id}:${hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, normName(n) + "|" + (s.kind === "binder" ? set.toLowerCase() : ""), Utilities.Charset.UTF_8)).slice(0, 40)}`, old = c.get(k);
+    if (old) return JSON.parse(old);
+    const down = `${s.name}’s site isn’t answering right now. Try again in a few minutes.`;
+    if (c.get("down:" + s.id)) no(down);
+    tooMany("st:" + me.id, 90, "That’s a lot of store lookups. Wait 10 minutes, then carry on.")();
+    const run = askStore(s, n, set);
+    let x = run.next(), first = true;
+    try {
+      while (!x.done) {
+        if (!first) Utilities.sleep(300);
+        first = false;
+        const r = web(x.value), code2 = r.getResponseCode();
+        if (code2 !== 200 && code2 !== 404) throw new Error("answered " + code2);
+        x = run.next(code2 === 404 ? null : JSON.parse(r.getContentText()));
+      }
+    } catch (e) {
+      console.error(s.id, e && e.message);
+      c.put("down:" + s.id, "1", 300);
+      no(down);
+    }
+    const l = x.value, j = JSON.stringify(l);
+    if (j.length < 9e4) c.put(k, j, 3600);
+    return l;
+  }
   var SLOW = {
+    storeCards,
     syncCards(me) {
       rate();
       return details(15e3, me.id);
@@ -1023,7 +1176,7 @@ var Market = (() => {
       var _a;
       rate();
       const db = new Db(), finish = pick(f, FINISHES, "normal"), i = 1 + FINISHES.indexOf(finish);
-      if (!UUID.test(card_id)) no("That card could not be found.");
+      if (!UUID2.test(card_id)) no("That card could not be found.");
       let card = db.packs.list.flatMap((p2) => p2.cards).find((c) => c.i === card_id);
       if (!card) {
         [card] = scryfall([card_id]);

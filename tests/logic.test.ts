@@ -3,11 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { allocateDecks, readCollection, readDeck, type Copy } from '../src/market/lib/files';
 import { compactCard, conditionValue } from '../src/market/lib/card';
 import { compile, QueryError, type Entry } from '../src/market/lib/search';
+import { needsOf, planShop, SHOP } from '../src/market/lib/shop';
+import { askStore, fromBinder, fromConduct, offer, samePrinting, STORES } from '../src/market/lib/stores';
+import type { Found } from '../src/market/api/types';
 import { fromProduct, fromSearch, productHandle, slug } from '../supabase/functions/market-sync/f2f';
 
 const HEAD = 'Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID,Purchase price,Misprint,Altered,Signed,Condition,Language,Proxy,Purchase price currency,Added\n';
 const ID = '5358b87a-1a29-426d-b165-40c97da2c14d';
 it('the worker uses the same card code as the app', () => expect(readFileSync('supabase/functions/market-sync/card.ts', 'utf8')).toBe(readFileSync('src/market/lib/card.ts', 'utf8')));
+it('and the same store code', () => expect(readFileSync('supabase/functions/market-sync/stores.ts', 'utf8')).toBe(readFileSync('src/market/lib/stores.ts', 'utf8')));
 
 describe('files', () => {
   it('reads a ManaBox export', () => {
@@ -73,4 +77,39 @@ describe('search', () => {
     for (const b of ['mv:abc', 'c:xyz', 'foo:bar', 'is:nope']) expect(() => compile(b)).toThrow(QueryError);
     for (const b of ['(', ')', '-', 'or', '"', 't:', '(t:goblin', 'c>=', 'o:/[/']) try { compile(b)(cards[0]); } catch (e) { expect(e).toBeInstanceOf(QueryError); }
   });
+});
+
+describe('shopping a list', () => {
+  const F = (id: string, name: string, slug: string, price: number, o: Partial<Found> = {}): Found => ({ id, card_id: id, name, set: 'tst', set_name: 'Test', cn: '1', rarity: 'rare', finish: 'normal', cond: 'NM', lang: 'en', qty: 1, value: price, price, slug, stall: slug, crest: {} as any, ...o });
+  const plan = (text: string, f: Found[], o = {}, c = {}, own?: Map<string, number>) => { const p = { ...SHOP, ...o }, n = needsOf(readDeck(text).entries, p, own), r = planShop(n.needs, f, p, c); return { ...n, take: r.picks.map((x) => `${x.q} ${x.f.id}`).sort(), miss: r.misses.map((x) => `${x.q} ${x.need.name}: ${x.why}`) }; };
+  const l = [F('a1', 'Opt', 'ann', 2), F('b1', 'Opt', 'bob', 1, { qty: 3 }), F('a2', 'Gamble', 'ann', 9), F('c1', 'Gamble', 'cat', 8, { cond: 'HP' }), F('b2', 'Fire // Ice', 'bob', 3, { held: 1 }), F('c2', 'Land Tax', 'cat', 5, { proxy: true })];
+  it('takes the cheapest copies, across stalls', () => expect(plan('4 Opt\n1 Gamble', l).take).toEqual(['1 a1', '1 c1', '3 b1']));
+  it('says why something is missing', () => expect(plan('5 Opt\nfire\nLand Tax\nBlack Lotus\n9 Island', l)).toMatchObject({ basics: 9, miss: ['1 Opt: taken', '1 fire: taken', '1 Land Tax: choice', '1 Black Lotus: none'] }));
+  it('follows the options', () => { expect(plan('Gamble', l, { min_cond: 'LP' }).take).toEqual(['1 a2']); expect(plan('Land Tax', l, { proxies: true }).take).toEqual(['1 c2']); expect(plan('Opt', l, { finish: 'foil' }).miss).toEqual(['1 Opt: choice']); });
+  it('fewest stalls', () => expect(plan('1 Opt\n1 Gamble', l, { by: 'stalls' }).take).toEqual(['1 a1', '1 a2']));
+  it('exact printings only when asked', () => { const x = [F('x', 'Opt', 'ann', 1), F('y', 'Opt', 'bob', 4, { set: 'xln', cn: '065', finish: 'foil' })]; expect(plan('1 Opt (XLN) 65 *F*', x).take).toEqual(['1 x']); expect(plan('1 Opt (XLN) 65 *F*', x, { exact: true }).take).toEqual(['1 y']); });
+  it('leaves out what you own, and what you wave off', () => { expect(plan('3 Opt', l, {}, {}, new Map([['opt', 2]]))).toMatchObject({ owned: 2, take: ['1 b1'] }); expect(plan('1 Opt\n1 Gamble', l, {}, { opt: { off: true }, gamble: { id: 'a2' } }).take).toEqual(['1 a2']); });
+  it('never promises a copy twice', () => expect(plan('2 Opt (TST) 1\n3 Opt', l, { exact: true })).toMatchObject({ take: ['1 a1', '1 b1', '2 b1'], miss: ['1 Opt: taken'] }));
+});
+
+describe('local stores', () => {
+  const [bastion, , hold] = STORES, tithe = { card_id: '7af082fa-86a3-4f7b-966d-2be1f1d0c0bc', set: 'rna', cn: '22', set_name: 'Ravnica Allegiance', finish: 'normal' as const };
+  const x = (o: object) => ({ inventoryID: 59899, categoryName: 'Ravnica Allegiance', inventoryName: 'Smothering Tithe', image: 'magic_singles/rna/7af082fa-86a3-4f7b-966d-2be1f1d0c0bc_1584830010.jpg', productTypeID: 1, buyPrice: 65, isBulk: 0, buyCPM: 0, filterFields: { Finish: 'Regular', Language: 'English' }, variants: [{ price: 85.5, quantity: 0, name: 'NM/Mint' }, { price: 59.85, quantity: 2, name: 'Sleeve Playable' }], ...o });
+  const feed = [x({}), x({ inventoryID: 59900, inventoryName: 'Smothering Tithe - Foil', buyPrice: 60, filterFields: { Finish: 'Foil', Language: 'English' } }), x({ inventoryName: 'Smothering Tithe - Foil Etched', image: 'own.jpg', filterFields: { Finish: 'Foil' }, buyPrice: 0.05, isBulk: 1 }), x({ inventoryName: 'Smothering Tithe Playmat', productTypeID: 9 }), x({ categoryName: 'Graded Cards' })];
+  const page = (o: object = {}) => ({ title: 'Smothering Tithe (0057) (Extended Art) [Commander Masters]', handle: 'smothering-tithe-commander-masters', variants: [{ title: 'Near Mint', sku: 'CMM-57-EN-NF-1', available: true, price: 9950 }, { title: 'Damaged', sku: 'CMM-57-EN-NF-5', available: false, price: 3980 }, { title: 'Near Mint Foil', sku: 'CMM-57-EN-FO-1', available: false, price: 10190 }], ...o });
+  it('reads what Magic Stronghold pays and has', () => {
+    const l = fromConduct(feed, 'smothering tithe', hold); expect(l.map((c) => [c.finish, c.note, c.buy, c.bulk])).toEqual([['normal', '', 65, undefined], ['foil', '', 60, undefined], ['etched', '', undefined, true]]);
+    expect(l[0]).toMatchObject({ card_id: tithe.card_id, shelf: [['HP', 59.85, 2]], url: 'https://www.magicstronghold.com/store/item/59899' });
+    expect(samePrinting(l, tithe)!.buy).toBe(65); expect(samePrinting(l, { ...tithe, finish: 'foil' })!.buy).toBe(60); expect(samePrinting(l, { ...tithe, card_id: 'other', set: 'cmm' })).toBe(null); expect(offer(hold, 65, 'LP')).toBe(52); expect(offer(hold, 65, 'DMG')).toBe(6.5);
+  });
+  it('reads a BinderPOS product page', () => {
+    const l = fromBinder(page(), 'Smothering Tithe', bastion); expect(l).toHaveLength(2); expect(l[0]).toMatchObject({ finish: 'normal', note: 'Extended Art', set: 'cmm', cn: '57', shelf: [['NM', 99.5]] }); expect(l[1].shelf).toEqual([]);
+    expect(samePrinting(l, { ...tithe, set: 'cmm', cn: '57' })!.shelf).toHaveLength(1); expect(fromBinder(page({ title: 'Smothering [X]' }), 'Smothering Tithe', bastion)).toEqual([]);
+  });
+  it('asks for few pages, the wanted set first', () => {
+    const p = (set: string, available = true, name = 'Sol Ring') => ({ title: `${name} [${set}]`, handle: set, type: 'MTG Single', available }), asked: string[] = [], run = askStore(bastion, 'Sol Ring', 'Commander Masters'); let r = run.next();
+    while (!r.done) { const u = decodeURIComponent(r.value); asked.push(u); r = run.next(u.includes('suggest') ? { resources: { results: { products: u.includes('Masters') ? [p('Commander Masters'), p('Commander Masters', true, 'Wrath of God')] : [p('a'), p('b', false), p('c')] } } } : { title: `Sol Ring [${/products\/(.*)\.js/.exec(u)![1]}]`, handle: 'h', variants: [{ title: 'Near Mint', available: true, price: 200 }] }); }
+    expect(asked.map((u) => u.replace(/.*(q=|products\/)/, ''))).toEqual(['Sol Ring', 'Sol Ring Commander Masters', 'Commander Masters.js', 'a.js', 'c.js']); expect(r.value.map((c) => c.set_name)).toEqual(['Commander Masters', 'a', 'c']);
+  });
+  it('every login-only store says so', () => expect(STORES.filter((s) => !s.pays).map((s) => s.id)).toEqual(['bastion', 'house']));
 });

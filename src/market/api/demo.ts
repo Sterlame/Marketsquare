@@ -1,6 +1,7 @@
 // The whole market in memory, for trying it without a backend. Follows the same rules as the database.
 import { conditionValue, usdOf, type Card, type Cond } from '../lib/card';
 import { allocateDecks, normName, readDeck } from '../lib/files';
+import { STORES, type StoreCard } from '../lib/stores';
 import { CARDS, ROWS } from './demoData';
 import * as scryfall from './scryfall';
 import type { About, Alert, Claim, Deck, Found, Item, Line, MarketApi, Message, StallForm, Trade, Want, WantFinish, WantForm } from './types';
@@ -63,16 +64,28 @@ export function createDemoApi(current: () => string | null): MarketApi {
   { const r = find('Smothering Tithe'), at = (m: number) => new Date(Date.now() - m * 60000).toISOString(); talks.push({ from: 'alex', to: 'rowan', body: 'Is this one still near mint? Any whitening on the back?', at: at(95), read: true, about: { ...snap(r), slug: 'rowan', item: r.id } }, { from: 'rowan', to: 'alex', body: 'Pack to sleeve. I can send a photo tonight.', at: at(80), read: true }, { from: 'alex', to: 'rowan', body: 'Perfect. See you Thursday, I also have the Mindcrank in my basket.', at: at(12) }); }
   const want = (owner: string, n: string, o: Partial<WantForm> = {}) => wants.push({ id: uid(), owner, name: cards.get(find(n).card_id)!.n, card_id: find(n).card_id, finish: 'any', min_cond: 'DMG', at: now(), ...o });
   want('rowan', 'Neheb', { max_price: 20, note: 'For the big red deck' }); want('rowan', 'Mindcrank'); want('mira', 'Gamble'); want('mira', 'Sneak Attack', { min_cond: 'LP' }); want('alex', 'Land Tax', { note: 'Any printing is fine' }); want('torben', 'Exquisite Blood', { max_price: 50 });
-  const fits = (w: (typeof wants)[number], r: Row) => normName(r.name) === normName(w.name) && r.qty > 0 && !r.proxy && (!w.set || (w.set === r.set && (!w.cn || w.cn === r.cn))) && (w.finish === 'any' || (w.finish === 'normal') === (r.finish === 'normal')) && RANK.indexOf(r.cond) <= RANK.indexOf(w.min_cond);
+  const covers = (w: (typeof wants)[number], r: Pick<Row, 'name' | 'set' | 'cn' | 'finish' | 'cond' | 'proxy'>) => normName(r.name) === normName(w.name) && !r.proxy && (!w.set || (w.set === r.set && (!w.cn || w.cn === r.cn))) && (w.finish === 'any' || (w.finish === 'normal') === (r.finish === 'normal')) && RANK.indexOf(r.cond) <= RANK.indexOf(w.min_cond), fits = (w: (typeof wants)[number], r: Row) => r.qty > 0 && covers(w, r);
+  const keepIso = new Set<string>(), chosen = new Map<string, string[]>(), settled = new Map<string, { w: (typeof wants)[number]; n: number }[]>();
+  /** Someone got n copies, so take that many off their ISO list. */
+  const settle = (u: string | null, card: Parameters<typeof covers>[1], n: number) => {
+    if (!u || keepIso.has(u)) return [];
+    return wants.filter((w) => w.owner === u && covers(w, card)).sort((a, b) => Number(!!b.set) - Number(!!a.set)).flatMap((w) => { const k = Math.min(n, w.qty || 1); if (!k) return []; n -= k; const was = { ...w }; if (k === (w.qty || 1)) wants = wants.filter((x) => x !== w); else w.qty = (w.qty || 1) - k; return [{ w: was, n: k }]; });
+  };
+  const listing = (r: Row): Found => ({ ...priced(r), slug: stalls[r.owner].slug, stall: stalls[r.owner].name, area: stalls[r.owner].area || undefined, crest: stalls[r.owner].crest, mine: r.owner === current(), dibs_by: [...new Set(claims.filter((c) => c.item === r.id && c.status === 'held').map((c) => c.buyer_name))].join(', ') || undefined });
   const open = (r: Row) => !r.hidden && stalls[r.owner]?.open && r.qty > r.in_deck + held(r.id);
 
   const api: MarketApi = {
     async search(q) {
       const k = normName(q); if (k.length < 2) return [];
-      const l = items.filter((r) => r.qty > 0 && !r.hidden && stalls[r.owner]?.open && normName(r.name).includes(k)).map((r): Found => ({ ...priced(r), slug: stalls[r.owner].slug, stall: stalls[r.owner].name, area: stalls[r.owner].area || undefined, crest: stalls[r.owner].crest, mine: r.owner === current(), dibs_by: [...new Set(claims.filter((c) => c.item === r.id && c.status === 'held').map((c) => c.buyer_name))].join(', ') || undefined }));
+      const l = items.filter((r) => r.qty > 0 && !r.hidden && stalls[r.owner]?.open && normName(r.name).includes(k)).map(listing);
       return copy(l.sort((a, b) => Number(normName(b.name) === k) - Number(normName(a.name) === k) || a.name.localeCompare(b.name) || Number(!!a.proxy) - Number(!!b.proxy) || a.value - b.value));
     },
-    board: async () => { const u = current(); return copy(wants.map((w): Want => ({ ...w, max_price: w.max_price ?? undefined, who: names[w.owner], who_id: w.owner, mine: w.owner === u, have: (u && w.owner !== u && items.filter((r) => r.owner === u && fits(w, r)).reduce((t, r) => t + r.qty, 0)) || undefined, told: alerts.some((a) => a.want === w.id && a.from === u) })).sort((a, b) => Number(b.mine) - Number(a.mine) || (a.at < b.at ? 1 : -1))); },
+    async shop(l) { const w = new Set(l.map(normName)); return copy(items.filter((r) => r.owner !== current() && r.qty > 0 && !r.hidden && stalls[r.owner]?.open && w.has(normName(r.name))).map(listing)); },
+    async storeCards(id, name) { // made-up shelves, so the screen can be tried offline
+      const s = STORES.find((x) => x.id === id)!, l = [...new Map(items.filter((r) => normName(r.name) === normName(name) && !r.proxy).map((r) => [r.card_id + r.finish, r])).values()], cut = { bastion: 1.05, house: 1.12, stronghold: 0.98 }[id] || 1; await new Promise((r) => setTimeout(r, 350));
+      return l.map((r): StoreCard => { const c = cards.get(r.card_id)!, nm = Math.round((r.nm || usdOf(c, r.finish) * RATE) * 100) / 100, p = Math.round(nm * cut * 10) / 10; return { set_name: c.sn, note: '', finish: r.finish, url: `https://${s.host}/`, card_id: r.card_id, set: c.s, cn: c.cn, buy: s.pays && nm >= 1 ? Math.round(nm * 0.65) : undefined, bulk: (s.pays && nm < 1) || undefined, shelf: (id.length + Math.round(nm)) % 3 ? [['NM', p, 2], ['LP', Math.round(p * 9) / 10, 1]] : [] }; });
+    },
+    board: async () => { const u = current(); return copy(wants.map((w): Want => ({ ...w, qty: w.qty || 1, max_price: w.max_price ?? undefined, who: names[w.owner], who_id: w.owner, mine: w.owner === u, have: (u && w.owner !== u && items.filter((r) => r.owner === u && fits(w, r)).reduce((t, r) => t + r.qty, 0)) || undefined, told: alerts.some((a) => a.want === w.id && a.from === u) })).sort((a, b) => Number(b.mine) - Number(a.mine) || (a.at < b.at ? 1 : -1))); },
     async saveWants(l) { const u = me(); for (const x of l) { const i = wants.findIndex((w) => w.owner === u && normName(w.name) === normName(x.name) && (w.set || '') === (x.set || '') && (w.cn || '') === (x.cn || '')), w = { ...x, id: i < 0 ? uid() : wants[i].id, owner: u, finish: x.finish || 'any', min_cond: x.min_cond || 'DMG', at: now() } as const; if (i < 0) wants.push(w); else wants[i] = w; } },
     async deleteWant(id) { wants = wants.filter((w) => w.id !== id); },
     async have(id) { const u = me(); if (!alerts.some((a) => a.want === id && a.from === u)) alerts.push({ id: uid(), want: id, kind: 'have', from: u, at: now() }); },
@@ -90,7 +103,8 @@ export function createDemoApi(current: () => string | null): MarketApi {
       return copy({ stall: { ...s, owner: names[o], owner_id: o, mine: own }, items: items.filter((r) => r.owner === o && r.qty > 0 && (own || !r.hidden)).map(priced), dibs: claims.filter((k) => k.seller === o && k.status === 'held').map((k) => ({ item: k.item!, qty: k.qty, who: k.buyer_name })) });
     },
     cards: async () => cards,
-    me: async () => { const u = current(); return { name: (u && names[u]) || null, slug: (u && stalls[u]?.slug) || null }; },
+    me: async () => { const u = current(); return { name: (u && names[u]) || null, slug: (u && stalls[u]?.slug) || null, iso_auto: !!u && !keepIso.has(u), stores: u ? chosen.get(u) : undefined }; },
+    async saveSettings(x) { const u = me(); if (x.iso_auto) keepIso.delete(u); else if (x.iso_auto === false) keepIso.add(u); if (x.stores) chosen.set(u, x.stores); },
     async saveName(n) { names[current()!] = n; },
     async saveStall(f) { const u = me(); if (Object.entries(stalls).some(([o, s]) => o !== u && s.slug === f.slug)) throw new Error('That stall address is taken. Try another.'); stalls[u] = { ...f, banner: f.banner === undefined ? stalls[u]?.banner : f.banner, imported_at: stalls[u]?.imported_at ?? null }; },
     async importItems(rows, keepSold) {
@@ -133,7 +147,7 @@ export function createDemoApi(current: () => string | null): MarketApi {
       return { placed, short };
     },
     claims: async () => { const u = me(); return copy(claims.filter((k) => k.seller === u || k.buyer === u).map((k): Claim => { const r = items.find((x) => x.id === k.item); return { ...k, role: k.seller === u ? 'seller' : 'buyer', who: k.seller === u ? k.buyer_name || 'Someone' : names[k.seller], who_id: k.seller === u ? k.buyer : k.seller, slug: stalls[k.seller]?.slug ?? null, area: stalls[k.seller]?.area, short: k.seller === u && k.status === 'held' && (!r || r.qty - r.in_deck < held(r.id)) }; }).sort((a, b) => (a.updated < b.updated ? 1 : -1))); },
-    async setClaims(ids, s) { const u = me(); for (const k of claims) if (ids.includes(k.id)) { const r = items.find((x) => x.id === k.item); if (s === 'cancelled' ? k.buyer !== u || k.status !== 'held' : k.seller !== u) continue; if (s === 'sold' && r) { r.qty -= k.qty; r.in_deck = Math.min(r.in_deck, r.qty); } if (k.status === 'sold' && r) r.qty += k.qty; k.status = s === 'held' && !k.buyer ? 'cleared' : s; if (s === 'held') k.expires = soon(); k.updated = now(); } },
+    async setClaims(ids, s) { const u = me(); for (const k of claims) if (ids.includes(k.id)) { const r = items.find((x) => x.id === k.item); if (s === 'cancelled' ? k.buyer !== u || k.status !== 'held' : k.seller !== u) continue; if (s === 'sold') settled.set(k.id, settle(k.buyer, k.card, k.qty)); else if (k.status === 'sold') { for (const { w, n } of settled.get(k.id) || []) { const o = wants.find((x) => x.id === w.id); if (o) o.qty = (o.qty || 1) + n; else wants.push({ ...w, qty: n }); } settled.delete(k.id); } if (s === 'sold' && r) { r.qty -= k.qty; r.in_deck = Math.min(r.in_deck, r.qty); } if (k.status === 'sold' && r) r.qty += k.qty; k.status = s === 'held' && !k.buyer ? 'cleared' : s; if (s === 'held') k.expires = soon(); k.updated = now(); } },
     async setClaimPrice(id, price) { const k = claims.find((x) => x.id === id && x.seller === me()); if (!k) throw new Error('Those dibs are gone.'); const was = k.was ?? k.price; k.price = price; k.was = was === price ? undefined : was; k.est = false; },
     async threads() { const u = me(), by = new Map<string, typeof talks>(); for (const t of talks) if (t.from === u || t.to === u) { const o = t.from === u ? t.to : t.from; by.set(o, [...(by.get(o) || []), t]); } return [...by].map(([id, l]) => { const x = l[l.length - 1]; return { id, who: names[id], slug: stalls[id]?.open ? stalls[id].slug : undefined, last: x.body, at: x.at, mine: x.from === u, unread: l.filter((t) => t.to === u && !t.read).length }; }).sort((a, b) => (a.at < b.at ? 1 : -1)); },
     async messages(o) { const u = me(); if (!names[o] || o === u) throw new Error("That person isn't here any more."); return copy({ who: names[o], slug: stalls[o]?.open ? stalls[o].slug : undefined, list: talks.filter((t) => (t.from === u && t.to === o) || (t.from === o && t.to === u)).map((t, i): Message => ({ id: String(i), mine: t.from === u, body: t.body, at: t.at, about: t.about })) }); },
@@ -149,10 +163,10 @@ export function createDemoApi(current: () => string | null): MarketApi {
       const u = me(), old = trades.find((t) => t.id === x.id);
       if (!x.give.length && !x.get.length) throw new Error('Add at least one card.');
       if (old) { const m = old.a === u; Object.assign(old, { give: m ? x.give : x.get, get: m ? x.get : x.give, cash: m ? x.cash : -x.cash, note: x.note, turn: m ? old.b : old.a, updated: now() }); return; }
-      if (!x.partner_id) apply(x.give, u, null, x.partner);
+      if (!x.partner_id) { apply(x.give, u, null, x.partner); x.get.forEach((l) => settle(u, l, l.qty)); }
       trades.push({ id: uid(), a: u, b: x.partner_id, an: names[u], bn: x.partner, give: x.give, get: x.get, cash: x.cash, note: x.note, status: x.partner_id ? 'proposed' : 'done', turn: x.partner_id, updated: now() });
     },
-    async answerTrade(id, yes) { const u = me(), t = trades.find((x) => x.id === id)!; if (yes) { apply(t.give, t.a, t.b, t.bn); apply(t.get, t.b!, t.a, t.an); t.status = 'done'; } else t.status = t.turn === u ? 'declined' : 'cancelled'; t.turn = null; t.updated = now(); },
+    async answerTrade(id, yes) { const u = me(), t = trades.find((x) => x.id === id)!; if (yes) { apply(t.give, t.a, t.b, t.bn); apply(t.get, t.b!, t.a, t.an); t.give.forEach((l) => settle(t.b, l, l.qty)); t.get.forEach((l) => settle(t.a, l, l.qty)); t.status = 'done'; } else t.status = t.turn === u ? 'declined' : 'cancelled'; t.turn = null; t.updated = now(); },
     async suggest(q) { try { return await scryfall.suggest(q); } catch { return [...cards.values()].map((c) => c.n).filter((n) => n.toLowerCase().includes(q.toLowerCase())).slice(0, 8); } },
     async printings(n) { try { return await scryfall.printings(n); } catch { return [...cards.values()].filter((c) => normName(c.n) === normName(n)); } },
     quote: async (c, f) => ({ nm: 0, pl: 0, usd: usdOf(c, f), rate: RATE }),

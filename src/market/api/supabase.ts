@@ -38,10 +38,11 @@ export function createSupabaseApi(db: SupabaseClient): MarketApi {
     },
     async me() {
       const id = await uid(); if (!id) return { name: null, slug: null };
-      const [p, s] = await Promise.all([db.from('market_profiles').select('display_name').eq('user_id', id).maybeSingle(), db.from('market_stalls').select('slug').eq('owner_id', id).maybeSingle()]);
+      const [p, s] = await Promise.all([db.from('market_profiles').select('display_name,iso_auto,stores').eq('user_id', id).maybeSingle(), db.from('market_stalls').select('slug').eq('owner_id', id).maybeSingle()]);
       fine(p); fine(s);
-      return { name: p.data?.display_name ?? null, slug: s.data?.slug ?? null };
+      return { name: p.data?.display_name ?? null, slug: s.data?.slug ?? null, iso_auto: p.data?.iso_auto ?? true, stores: p.data?.stores ?? undefined };
     },
+    saveSettings: (x) => rpc('market_save_settings', { p_iso_auto: x.iso_auto ?? null, p_stores: x.stores ?? null }),
     saveName: (p_name) => rpc('market_save_profile', { p_name }),
     saveStall: (f) => rpc('market_save_stall', { p_name: f.name, p_slug: f.slug, p_blurb: f.blurb, p_area: f.area, p_crest: f.crest, p_pct: f.pct, p_open: f.open, p_banner: f.banner ?? null }),
     importItems: (rows, p_keep_sold) => rpc('market_import', { p_items: rows.map(({ binder, kind, ...r }) => r), p_keep_sold }),
@@ -81,6 +82,8 @@ export function createSupabaseApi(db: SupabaseClient): MarketApi {
     saveTrade: (t) => rpc('market_save_trade', { p_id: t.id ?? null, p_partner: t.partner_id, p_partner_name: t.partner, p_give: t.give, p_get: t.get, p_cash: t.cash, p_note: t.note }),
     answerTrade: (p_id, p_accept) => rpc('market_answer_trade', { p_id, p_accept }),
     search: (p_q) => rpc('market_search', { p_q }),
+    shop: (p_names) => rpc('market_shop', { p_names }),
+    storeCards: (store, name, set_name) => worker({ action: 'store', store, name, set_name }),
     board: () => rpc('market_board'),
     saveWants: (p) => rpc('market_save_wants', { p }),
     deleteWant: async (id) => fine(await db.from('market_wants').delete().eq('id', id)),

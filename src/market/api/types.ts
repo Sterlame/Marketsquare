@@ -1,6 +1,7 @@
 import type { Card, Cond, Finish } from '../lib/card';
 import type { CrestSpec } from '../ui/Crest';
 import type { DeckEntry, ImportRow } from '../lib/files';
+import type { StoreCard } from '../lib/stores';
 
 /** Card art behind a stall's name. y is how far down the art to look, 0 to 100. The artist is always named beside it. */
 export interface BannerArt { id: string; name: string; artist: string; y: number }
@@ -29,11 +30,14 @@ export interface About { card_id: string; name: string; set: string; cn: string;
 export interface Thread { id: string; who: string; slug?: string; last: string; at: string; mine: boolean; unread: number }
 export interface Message { id: string; mine: boolean; body: string; at: string; about?: About }
 
+/** The signed-in member. iso_auto: buying or trading for a card takes it off their ISO list. stores: local stores switched on, all of them if missing. */
+export interface Me { name: string | null; slug: string | null; iso_auto?: boolean; stores?: string[] }
+export type Settings = { iso_auto?: boolean; stores?: string[] };
 export interface Found extends Item { slug: string; stall: string; area?: string; crest: CrestSpec; mine?: boolean; dibs_by?: string }
 export type WantFinish = 'any' | 'normal' | 'foil';
-export interface WantForm { name: string; card_id?: string; set?: string; cn?: string; finish?: WantFinish; min_cond?: Cond; max_price?: number | null; note?: string }
+export interface WantForm { name: string; /** Copies wanted, 1 if left out. */ qty?: number; card_id?: string; set?: string; cn?: string; finish?: WantFinish; min_cond?: Cond; max_price?: number | null; note?: string }
 /** A post on the ISO board. have = copies the reader owns. told = the reader already said so. */
-export interface Want { id: string; who: string; who_id?: string; mine?: boolean; name: string; card_id?: string; set?: string; cn?: string; finish: WantFinish; min_cond: Cond; max_price?: number; note?: string; at: string; have?: number; told?: boolean }
+export interface Want { id: string; who: string; who_id?: string; mine?: boolean; name: string; qty: number; card_id?: string; set?: string; cn?: string; finish: WantFinish; min_cond: Cond; max_price?: number; note?: string; at: string; have?: number; told?: boolean }
 export interface Alert { id: string; kind: 'match' | 'have'; want_id: string; name: string; at: string; unseen?: boolean; who: string; who_id?: string; slug?: string; stall?: string; item?: string; card_id?: string; set?: string; cn?: string; finish?: Finish; cond?: Cond; est?: boolean; price?: number; gone?: boolean }
 
 /** Everything the market needs from a backend. SupabaseApi is the real one; DemoApi keeps it all in memory. */
@@ -41,7 +45,9 @@ export interface MarketApi {
   row(): Promise<StallCard[]>;
   stall(slug: string): Promise<StallData | null>;
   cards(ids: string[]): Promise<Map<string, Card>>;
-  me(): Promise<{ name: string | null; slug: string | null }>;
+  me(): Promise<Me>;
+  /** Changes only what is passed. */
+  saveSettings(s: Settings): Promise<void>;
   saveName(name: string): Promise<void>;
   saveStall(f: StallForm): Promise<void>;
   importItems(rows: ImportRow[], keepSold: boolean): Promise<{ rows: number; cards: number; kept_sold: number }>;
@@ -71,6 +77,10 @@ export interface MarketApi {
   answerTrade(id: string, accept: boolean): Promise<void>;
   /** One card name across every open stall. */
   search(q: string): Promise<Found[]>;
+  /** Every copy of these cards on other people's open stalls, claimed ones included. Up to 500 names. */
+  shop(names: string[]): Promise<Found[]>;
+  /** One card at one local store (see lib/stores.ts), read from the store's own public pages. */
+  storeCards(store: string, name: string, set_name?: string): Promise<StoreCard[]>;
   board(): Promise<Want[]>;
   saveWants(l: WantForm[]): Promise<void>;
   deleteWant(id: string): Promise<void>;

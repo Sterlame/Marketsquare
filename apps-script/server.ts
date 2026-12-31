@@ -2,6 +2,7 @@
 // It answers the same calls as the Supabase backend (see src/market/api/types.ts), so either one can sit behind the app.
 import { compactCard, conditionValue, usdOf, type Card, type Cond, type Finish } from '../src/market/lib/card';
 import { normName } from '../src/market/lib/files';
+import { askStore, STORES, type StoreCard } from '../src/market/lib/stores';
 import { fromProduct, fromSearch, productHandle, searchText, type Price, type Printing } from '../supabase/functions/market-sync/f2f';
 
 declare const SpreadsheetApp: any, PropertiesService: any, LockService: any, CacheService: any, Utilities: any, UrlFetchApp: any, ContentService: any, ScriptApp: any;
@@ -56,14 +57,14 @@ class Table<T extends Rec> {
   }
 }
 
-interface Person extends Rec { name: string; pass: string; v: number; reset?: { code: string; until: number }; seen: string[]; joined: string }
+interface Person extends Rec { name: string; pass: string; v: number; reset?: { code: string; until: number }; seen: string[]; joined: string; /** leave their ISO posts up after they buy or trade for the card */ keepIso?: 1; /** local stores they switched on; all of them if missing */ stores?: string[] }
 interface Stall extends Rec { name: string; slug: string; blurb: string; area: string; crest: any; pct: number; open: boolean; imported_at: string | null; banner?: any }
 interface Item { id: string; card_id: string; name: string; set: string; set_name: string; cn: string; rarity: string; finish: Finish; cond: Cond; src: Cond; lang: string; signed: boolean; altered: boolean; misprint: boolean; proxy: boolean; hidden: boolean; /** the seller switched the proxy tag, so it differs from their import file */ flip: boolean; qty: number; in_deck: number; override: number | null; added: string; since: number; variant: number }
 interface Pile extends Rec { s: Record<string, string>; i: any[][] }
-interface Claim extends Rec { item: string; seller: string; buyer: string | null; buyer_name: string; qty: number; price: number; was?: number; est: boolean; status: string; done?: 1; trade?: string; note: string; card: any; at: string; updated: string; expires: string }
+interface Claim extends Rec { item: string; seller: string; buyer: string | null; buyer_name: string; qty: number; price: number; was?: number; est: boolean; status: string; done?: 1; trade?: string; /** ISO posts this sale settled, to put back if it's undone */ iso?: { w: Want; n: number }[]; note: string; card: any; at: string; updated: string; expires: string }
 interface Deck extends Rec { owner: string; name: string; entries: any[]; updated_at: string }
 interface Trade extends Rec { a: string; b: string | null; an: string; bn: string; give: any[]; get: any[]; give_total: number; get_total: number; cash: number; note: string; status: string; turn: string | null; updated: string }
-interface Want extends Rec { owner: string; name: string; card_id: string; set: string; cn: string; finish: string; min_cond: Cond; max_price: number | null; note: string; at: string }
+interface Want extends Rec { owner: string; name: string; card_id: string; set: string; cn: string; finish: string; min_cond: Cond; max_price: number | null; note: string; at: string; /** 1 if missing */ qty?: number }
 interface Have extends Rec { want: string; from: string; at: string }
 /** One conversation. l holds [who wrote it, text, time, card]; n counts every line ever sent; ua and ub are unread for each side. */
 interface Talk extends Rec { a: string; b: string; n: number; l: [0 | 1, string, string, any?][]; ua: number; ub: number }
@@ -144,8 +145,18 @@ const out = (db: Db, r: Item, s: Stall, own: boolean) => {
   return { id: r.id, card_id: r.card_id, name: r.name, set: r.set, set_name: r.set_name, cn: r.cn, rarity: r.rarity, finish: r.finish, cond: r.cond, lang: r.lang, signed: r.signed || undefined, altered: r.altered || undefined, misprint: r.misprint || undefined, proxy: r.proxy || undefined, hidden: r.hidden || undefined,
     qty: r.qty, in_deck: r.in_deck || undefined, held: db.held(r.id) || undefined, value: p.value, est: p.est || undefined, price: p.price, override: r.override ?? undefined, handle: p.handle, added: r.added || undefined, checked: own ? p.checked : undefined };
 };
-const fits = (db: Db, w: Want, r: Item, s?: Stall) => r.qty > 0 && !r.proxy && normName(r.name) === normName(w.name) && (!w.set || (w.set === r.set && (!w.cn || w.cn === r.cn))) && (w.finish === 'any' || (w.finish === 'normal') === (r.finish === 'normal'))
-  && CONDS.indexOf(r.cond) <= CONDS.indexOf(w.min_cond) && (!s || w.max_price == null || db.priced(r, s).price <= w.max_price);
+/** Is this the card a post asks for? Leaves out the price, which only matters before you buy. */
+const covers = (w: Want, r: { name: string; set: string; cn: string; finish: Finish; cond: Cond; proxy?: boolean }) => !r.proxy && normName(r.name) === normName(w.name) && (!w.set || (w.set === r.set && (!w.cn || w.cn === r.cn))) && (w.finish === 'any' || (w.finish === 'normal') === (r.finish === 'normal')) && CONDS.indexOf(r.cond) <= CONDS.indexOf(w.min_cond);
+const fits = (db: Db, w: Want, r: Item, s?: Stall) => r.qty > 0 && covers(w, r) && (!s || w.max_price == null || db.priced(r, s).price <= w.max_price);
+const dropWant = (db: Db, id: string) => { db.wants.drop(id); db.haves.list.filter((h) => h.want === id).forEach((h) => db.haves.drop(h.id)); };
+/** Someone got n copies of a card, so take that many off their ISO list, pickiest post first. Returns what changed. */
+function settle(db: Db, person: string | null, card: any, n: number) {
+  const p = person ? db.people.get(person) : null, did: NonNullable<Claim['iso']> = []; if (!p || p.keepIso) return undefined;
+  const l = db.wants.list.filter((w) => w.owner === p.id && covers(w, card)).sort((a, b) => Number(!!b.set) - Number(!!a.set) || (a.at < b.at ? -1 : 1));
+  for (const w of l) { if (!n) break; const have = w.qty || 1, k = Math.min(n, have); n -= k; did.push({ w: { ...w }, n: k }); if (k === have) dropWant(db, w.id); else w.qty = have - k; }
+  return did.length ? did : undefined;
+}
+function unsettle(db: Db, k: Claim) { for (const { w, n } of k.iso || []) { const now = db.wants.get(w.id); if (now) now.qty = Math.min(999, (now.qty || 1) + n); else if (!db.wants.list.some((x) => x.owner === w.owner && normName(x.name) === normName(w.name) && x.set === w.set && x.cn === w.cn)) db.wants.put({ ...w, qty: n }); } delete k.iso; }
 
 function lines(db: Db, l: any, owner: string | null): any[] {
   if (!Array.isArray(l) || l.length > 200) no('A trade can have up to 200 lines a side.');
@@ -170,6 +181,7 @@ function hand(db: Db, trade: string, l: any[], owner: string, to: string | null,
   }
 }
 
+const found = (db: Db, r: Item, s: Stall, me: Person | null) => ({ ...out(db, r, s, false), slug: s.slug, stall: s.name, area: s.area || undefined, crest: s.crest, mine: s.id === me?.id || undefined, dibs_by: db.held(r.id) ? [...new Set(db.claims.list.filter((c) => c.item === r.id && db.live(c)).map((c) => c.buyer_name))].join(', ') : undefined });
 /** Reads. "open" ones work without an account, and then get a null me. */
 const READ: Record<string, { open?: boolean; talk?: boolean; run: (db: Db, me: Person | null, ...a: any[]) => any }> = {
   row: { open: true, run: (db) => db.stalls.list.filter((s) => s.open).map((s) => {
@@ -186,17 +198,21 @@ const READ: Record<string, { open?: boolean; talk?: boolean; run: (db: Db, me: P
   cardData: { open: true, run: (db, _me, ids: string[]) => { const want = new Set((Array.isArray(ids) ? ids : []).slice(0, 20000)), l: Card[] = []; for (const p of db.packs.list) for (const c of p.cards) if (want.has(c.i)) l.push(c); return l; } },
   search: { open: true, run: (db, me, q: string) => {
     const k = normName(q); if (k.length < 2) return [];
-    const l = db.stalls.list.filter((s) => s.open).flatMap((s) => db.items(s.id).filter((r) => shown(r) && normName(r.name).includes(k)).map((r) => ({ ...out(db, r, s, false), slug: s.slug, stall: s.name, area: s.area || undefined, crest: s.crest, mine: s.id === me?.id || undefined, dibs_by: db.held(r.id) ? [...new Set(db.claims.list.filter((c) => c.item === r.id && db.live(c)).map((c) => c.buyer_name))].join(', ') : undefined })));
+    const l = db.stalls.list.filter((s) => s.open).flatMap((s) => db.items(s.id).filter((r) => shown(r) && normName(r.name).includes(k)).map((r) => found(db, r, s, me)));
     const rank = (x: (typeof l)[number]) => (normName(x.name) === k ? 0 : normName(x.name).startsWith(k) ? 1 : 2), open = (x: (typeof l)[number]) => (x.qty > (x.in_deck || 0) + (x.held || 0) ? 0 : 1);
     return l.sort((a, b) => rank(a) - rank(b) || open(a) - open(b) || a.name.localeCompare(b.name) || Number(!!a.proxy) - Number(!!b.proxy) || a.value - b.value).slice(0, 120);
   } },
+  shop: { open: true, run: (db, me, names: string[]) => {
+    const want = new Set((Array.isArray(names) ? names : []).slice(0, 500).map((n) => normName(String(n)))); want.delete('');
+    return db.stalls.list.filter((s) => s.open && s.id !== me?.id).flatMap((s) => db.items(s.id).filter((r) => shown(r) && want.has(normName(r.name))).map((r) => found(db, r, s, me))).slice(0, 5000);
+  } },
   board: { open: true, run: (db, me) => {
     const own = me && db.stalls.get(me.id) ? db.items(me.id) : [];
-    return db.wants.list.map((w) => ({ id: w.id, who: db.people.get(w.owner)!.name, who_id: w.owner, mine: w.owner === me?.id || undefined, name: w.name, card_id: w.card_id || undefined, set: w.set || undefined, cn: w.cn || undefined, finish: w.finish, min_cond: w.min_cond, max_price: w.max_price ?? undefined, note: w.note || undefined, at: w.at,
+    return db.wants.list.map((w) => ({ id: w.id, who: db.people.get(w.owner)!.name, who_id: w.owner, mine: w.owner === me?.id || undefined, name: w.name, qty: w.qty || 1, card_id: w.card_id || undefined, set: w.set || undefined, cn: w.cn || undefined, finish: w.finish, min_cond: w.min_cond, max_price: w.max_price ?? undefined, note: w.note || undefined, at: w.at,
       have: (w.owner !== me?.id && own.reduce((t, r) => t + (fits(db, w, r) ? r.qty : 0), 0)) || undefined, told: db.haves.list.some((h) => h.want === w.id && h.from === me?.id) || undefined }))
       .sort((a, b) => Number(!!b.mine) - Number(!!a.mine) || (a.at < b.at ? 1 : -1)).slice(0, 1000);
   } },
-  me: { open: true, run: (db, me) => ({ name: me?.name ?? null, slug: (me && db.stalls.get(me.id)?.slug) || null }) },
+  me: { open: true, run: (db, me) => ({ name: me?.name ?? null, slug: (me && db.stalls.get(me.id)?.slug) || null, iso_auto: me ? !me.keepIso : undefined, stores: me?.stores }) },
   claims: { run: (db, me) => db.claims.list.filter((k) => k.seller === me!.id || k.buyer === me!.id).map((k) => {
     const sell = k.seller === me!.id, s = db.stalls.get(k.seller), live = db.live(k), over = k.status === 'held' && !live;
     const r = sell && live ? db.items(me!.id).find((x) => x.id === k.item) : undefined;
@@ -231,6 +247,10 @@ function alertsFor(db: Db, me: Person) {
 }
 
 const WRITE: Record<string, Fn> = {
+  saveSettings(_db, me, x) {
+    if (x && 'iso_auto' in x) { if (x.iso_auto === false) me.keepIso = 1; else delete me.keepIso; }
+    if (Array.isArray(x?.stores)) me.stores = STORES.map((s) => s.id).filter((i) => x.stores.includes(i));
+  },
   saveStall(db, me, f) {
     const s = { name: text(f.name, 60), slug: text(f.slug, 60).toLowerCase(), blurb: text(f.blurb, 200), area: text(f.area, 60), pct: Math.round(Number(f.pct)), open: !!f.open }, c = f.crest || {};
     if (s.name.length < 2 || s.name.length > 40 || !/^[a-z0-9](-?[a-z0-9]){1,39}$/.test(s.slug) || !(s.pct >= 1 && s.pct <= 200)) no('Check the stall details. Names need 2 to 40 characters, and the address can only use letters, numbers and single dashes.');
@@ -310,6 +330,7 @@ const WRITE: Record<string, Fn> = {
       const k = db.claims.get(id); if (!k || (k.status === 'held' && !db.live(k))) continue;
       if (to === 'cancelled' ? k.buyer !== me.id || k.status !== 'held' : k.seller !== me.id || !(k.status === 'held' || (k.status === 'sold' && to === 'held'))) continue;
       const r = db.items(k.seller).find((x) => x.id === k.item);
+      if (to === 'sold') k.iso = settle(db, k.buyer, k.card, k.qty); else if (k.status === 'sold') unsettle(db, k);
       if (r && to === 'sold') { take(r, k.qty); db.touch(k.seller); } else if (r && k.status === 'sold') { r.qty += k.qty; db.touch(k.seller); }
       if (to === 'held') k.expires = iso(Date.now() + HOLD);
       k.status = to === 'held' && !k.buyer ? 'cleared' : to; k.updated = iso(); db.recount();
@@ -352,11 +373,11 @@ const WRITE: Record<string, Fn> = {
     if ((x.partner_id && !o) || o?.id === me.id || !name) no('Choose who you’re trading with.');
     const give = lines(db, x.give, me.id), get = lines(db, x.get, o?.id || null), id = uid();
     db.trades.put({ id, a: me.id, b: o?.id || null, an: me.name, bn: name, give, get, give_total: sum(give), get_total: sum(get), cash, note, status: o ? 'proposed' : 'done', turn: o?.id || null, updated: iso() });
-    if (!o) hand(db, id, give, me.id, null, name);
+    if (!o) { hand(db, id, give, me.id, null, name); get.forEach((x) => settle(db, me.id, x, x.qty)); }
   },
   answerTrade(db, me, id, yes) {
     const t = db.trades.get(id); if (!t || (t.a !== me.id && t.b !== me.id) || t.status !== 'proposed') { no('That trade has already been answered.'); return; }
-    if (yes) { if (t.turn !== me.id) no('The other person has to accept this one.'); hand(db, t.id, t.give, t.a, t.b, t.bn); hand(db, t.id, t.get, t.b!, t.a, t.an); t.status = 'done'; } else t.status = t.turn === me.id ? 'declined' : 'cancelled';
+    if (yes) { if (t.turn !== me.id) no('The other person has to accept this one.'); hand(db, t.id, t.give, t.a, t.b, t.bn); hand(db, t.id, t.get, t.b!, t.a, t.an); t.give.forEach((x) => settle(db, t.b, x, x.qty)); t.get.forEach((x) => settle(db, t.a, x, x.qty)); t.status = 'done'; } else t.status = t.turn === me.id ? 'declined' : 'cancelled';
     t.turn = null; t.updated = iso();
   },
   saveWants(db, me, l) {
@@ -365,11 +386,11 @@ const WRITE: Record<string, Fn> = {
       const name = text(x.name, 200), set = text(x.set, 10).toLowerCase(), cn = text(x.cn, 12), max = x.max_price == null ? null : Number(x.max_price); if (!name) continue;
       if (max != null && !(max > 0 && max < 1e6)) no('That top price doesn’t look right.');
       const old = db.wants.list.find((w) => w.owner === me.id && normName(w.name) === normName(name) && w.set === set && w.cn === cn);
-      db.wants.put({ id: old?.id || uid(), owner: me.id, name, card_id: UUID.test(x.card_id) ? x.card_id : old?.card_id || '', set, cn, finish: pick(x.finish, ['any', 'normal', 'foil'], 'any'), min_cond: pick(x.min_cond, CONDS, 'DMG'), max_price: max, note: text(x.note, 200), at: old?.at || iso() });
+      db.wants.put({ id: old?.id || uid(), owner: me.id, name, card_id: UUID.test(x.card_id) ? x.card_id : old?.card_id || '', set, cn, finish: pick(x.finish, ['any', 'normal', 'foil'], 'any'), min_cond: pick(x.min_cond, CONDS, 'DMG'), max_price: max, note: text(x.note, 200), at: old?.at || iso(), qty: Math.min(999, Math.max(1, Math.round(Number(x.qty)) || 1)) });
     }
     if (db.wants.list.filter((w) => w.owner === me.id).length > 500) no('You can have up to 500 cards on your ISO list. Remove some first.');
   },
-  deleteWant(db, me, id) { if (db.wants.get(id)?.owner !== me.id) return; db.wants.drop(id); db.haves.list.filter((h) => h.want === id).forEach((h) => db.haves.drop(h.id)); },
+  deleteWant(db, me, id) { if (db.wants.get(id)?.owner === me.id) dropWant(db, id); },
   have(db, me, id) { const w = db.wants.get(id); if (!w) { no('That post is gone.'); return; } if (w.owner === me.id) no('That one is yours.'); if (!db.haves.list.some((h) => h.want === id && h.from === me.id)) db.haves.put({ id: uid(), want: w.id, from: me.id, at: iso() }); },
   seenAlerts(db, me) { me.seen = alertsFor(db, me).map((a) => a.id); },
 };
@@ -455,7 +476,25 @@ function prices(ms: number) {
   try { for (const c of q) { if (Date.now() > end) break; got.push({ p: c, f: lookup(c) }); } } catch (e) { if (!(e instanceof StoreBusy)) throw e; stopped = e.message; pause(e); } finally { if (got.length) savePrices(got); p.deleteProperty('LEASE'); }
   return { done: got.length, left: q.length - got.length, stopped };
 }
+/** One card at one local store. Answers are kept for an hour, so a busy evening doesn't mean a busy store site. */
+function storeCards(me: Person, id: string, name: string, set_name: string): StoreCard[] {
+  const s = STORES.find((x) => x.id === id), n = text(name, 200), set = text(set_name, 100), c = CacheService.getScriptCache(); if (!s || !n) { no('That store isn’t on the list.'); return []; }
+  const k = `st:${s.id}:${hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, normName(n) + '|' + (s.kind === 'binder' ? set.toLowerCase() : ''), Utilities.Charset.UTF_8)).slice(0, 40)}`, old = c.get(k); if (old) return JSON.parse(old);
+  const down = `${s.name}’s site isn’t answering right now. Try again in a few minutes.`; if (c.get('down:' + s.id)) no(down);
+  tooMany('st:' + me.id, 90, 'That’s a lot of store lookups. Wait 10 minutes, then carry on.')();
+  const run = askStore(s, n, set); let x = run.next(), first = true;
+  try {
+    while (!x.done) {
+      if (!first) Utilities.sleep(300); first = false; // please keep this pause: these are small shops' ordinary pages
+      const r = web(x.value), code = r.getResponseCode(); if (code !== 200 && code !== 404) throw new Error('answered ' + code);
+      x = run.next(code === 404 ? null : JSON.parse(r.getContentText()));
+    }
+  } catch (e: any) { console.error(s.id, e && e.message); c.put('down:' + s.id, '1', 300); no(down); }
+  const l = x.value as StoreCard[], j = JSON.stringify(l); if (j.length < 90000) c.put(k, j, 3600);
+  return l;
+}
 const SLOW: Record<string, (me: Person, ...a: any[]) => any> = {
+  storeCards,
   syncCards(me) {
     rate(); return details(15000, me.id); // phones give up on an answer after about a minute
   },

@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Minus, Pencil, Plus, X } from 'lucide-react';
 import type { Card, Cond, Finish } from '../lib/card';
-import type { About, BannerArt, MarketApi } from '../api/types';
+import type { About, BannerArt, MarketApi, Me } from '../api/types';
 import { Icon, type IconName } from './Icons';
 
 export interface MarketUser { id: string }
-export interface Ctx { api: MarketApi; user: MarketUser | null; me: { name: string | null; slug: string | null }; path: string; go: (to: string) => void; signIn: () => void; toast: (t: string) => void; /** Open a conversation, optionally about a card. */ dm: (person: string, about?: About) => void; /** Refresh the badges. */ poke: () => void; refreshMe: () => Promise<void> }
+export interface Ctx { api: MarketApi; user: MarketUser | null; me: Me; path: string; go: (to: string) => void; signIn: () => void; toast: (t: string) => void; /** Open a conversation, optionally about a card. */ dm: (person: string, about?: About) => void; /** Refresh the badges. */ poke: () => void; refreshMe: () => Promise<void> }
 export const MarketCtx = createContext<Ctx>(null as any);
 export const useMarket = () => useContext(MarketCtx);
 

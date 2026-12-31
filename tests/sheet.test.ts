@@ -44,7 +44,7 @@ describe('the sheet backend', () => {
     await expect(at().auth.join('Sam', 'longenough', 'NOPE')).rejects.toThrow(/invite code/);
     await expect(at().auth.join(' ROWAN ', 'longenough', invite)).rejects.toThrow(/already uses/);
     await expect(at().auth.signIn('Rowan', 'wrong')).rejects.toThrow(/don’t match/); await expect(at().auth.signIn('Nobody', 'wrong')).rejects.toThrow(/don’t match/);
-    const again = at(); await again.auth.signIn('rowan', 'correct horse'); expect(await again.api.me()).toEqual({ name: 'Rowan', slug: 'rowan' }); expect(again.auth.user()).toBe(S.auth.user());
+    const again = at(); await again.auth.signIn('rowan', 'correct horse'); expect(await again.api.me()).toEqual({ name: 'Rowan', slug: 'rowan', iso_auto: true }); expect(again.auth.user()).toBe(S.auth.user());
     expect(JSON.stringify([...g.sheets.values()].map((s) => s.g))).not.toMatch(/correct horse|battery staple/);
     expect(await anon.api.me()).toEqual({ name: null, slug: null });
   });
@@ -138,6 +138,28 @@ it('proxies, price changes, banners and messages', async () => {
   await S.api.send(th.id, 'Yes'); expect((await A.api.messages(sid)).list.map((m) => [m.mine, m.body])).toEqual([[true, 'Still near mint?'], [false, 'Yes']]); expect(await C.api.threads()).toEqual([]); expect((await C.api.messages(sid)).list).toEqual([]);
   await expect(A.api.send(sid, '  ')).rejects.toThrow(/Write/); await expect(A.api.send(th.id, 'me')).rejects.toThrow(/here/); await expect(at().api.threads()).rejects.toThrow(/Sign in/);
   for (let i = 0; i < 79; i++) await A.api.send(sid, 'm' + i); await expect(A.api.send(sid, 'too many')).rejects.toThrow(/a lot of messages/); expect(g.errors).toEqual([]);
+});
+
+it('shopping a list, and ISO posts that come down by themselves', async () => {
+  mode = 'ok'; const { g, at, invite } = world(), S = at(), A = at(); await S.auth.join('Rowan', 'correct horse', invite); await A.auth.join('Alex', 'battery staple', invite);
+  await S.api.saveStall({ name: 'Rowan', slug: 'rowan', blurb: '', area: 'Riverside', crest, pct: 100, open: true }); await S.api.importItems(csv([['Gamble', 5], ['Fire // Ice', 1], ['Land Tax', 1]]), true);
+  expect((await at().api.shop(['gamble', 'FIRE', 'Gam', ''])).map((x) => x.name).sort()).toEqual(['Fire // Ice', 'Gamble']); expect(await S.api.shop(['Gamble'])).toEqual([]);
+  const [gam] = await A.api.shop(['Gamble']); expect(gam).toMatchObject({ slug: 'rowan', stall: 'Rowan', area: 'Riverside', qty: 5 });
+  const left = async () => (await A.api.board()).filter((w) => w.mine).map((w) => `${w.qty} ${w.name}`).sort(), sale = async (q: number) => { await A.api.dibs([{ id: gam.id, qty: q }], ''); return (await S.api.claims()).find((k) => k.status === 'held')!.id; };
+  await A.api.saveWants([{ name: 'Gamble', qty: 3 }, { name: 'Gamble', set: 'cmm', cn: '1' }, { name: 'Land Tax', finish: 'foil' }]); expect(await left()).toEqual(['1 Gamble', '1 Land Tax', '3 Gamble']);
+  const k = await sale(2); expect(await left()).toHaveLength(3); await S.api.setClaims([k], 'sold'); expect(await left()).toEqual(['1 Land Tax', '2 Gamble']); // the exact printing first
+  await S.api.setClaims([k], 'held'); expect(await left()).toEqual(['1 Gamble', '1 Land Tax', '3 Gamble']); await S.api.setClaims([k], 'cleared');
+  await A.api.saveSettings({ iso_auto: false }); expect((await A.api.me()).iso_auto).toBe(false); const k2 = await sale(1); await S.api.setClaims([k2], 'sold'); expect(await left()).toHaveLength(3); await A.api.saveSettings({ stores: ['stronghold', 'nope'] }); expect(await A.api.me()).toMatchObject({ iso_auto: false, stores: ['stronghold'] }); await A.api.saveSettings({ iso_auto: true });
+  // trades, with a member and with someone who isn't one
+  const L = { card_id: gam.card_id, name: 'Gamble', set: 'cmm', cn: '1', finish: 'normal', cond: 'NM', value: 1 } as const; await A.api.saveTrade({ partner_id: S.auth.user(), partner: 'Rowan', give: [], get: [{ ...L, item_id: gam.id, qty: 3 }], cash: 0, note: '' }); expect(await left()).toHaveLength(3);
+  await S.api.answerTrade((await S.api.trades())[0].id, true); expect(await left()).toEqual(['1 Gamble', '1 Land Tax']); await A.api.saveTrade({ partner_id: null, partner: 'Jo', give: [], get: [{ ...L, qty: 1 }], cash: 0, note: '' }); expect(await left()).toEqual(['1 Land Tax']); expect(g.errors).toEqual([]);
+});
+
+it('local store lookups: signed in only, kept for an hour, and a pause when a store is down', async () => {
+  let up = true; const { g, at, invite } = world((u, o) => (u.includes('conductcommerce') ? up ? { code: 200, body: { success: true, result: { listings: [{ inventoryID: 1, categoryName: 'X', inventoryName: 'Gamble', productTypeID: 1, buyPrice: 10, variants: [], filterFields: {} }] } } } : { code: 500 } : u.includes('suggest.json') ? { code: 200, body: { resources: { results: { products: [{ title: 'Gamble [X]', type: 'MTG Single', handle: 'gamble-x', available: true }] } } } } : u.includes('gamble-x.js') ? { code: 200, body: { title: 'Gamble [X]', handle: 'gamble-x', variants: [{ title: 'Near Mint', available: true, price: 1250 }] } } : web(u, o))), S = at();
+  await expect(S.api.storeCards('stronghold', 'Gamble')).rejects.toThrow('Sign in first.'); await S.auth.join('Rowan', 'correct horse', invite); expect((await S.api.storeCards('stronghold', 'Gamble'))[0].buy).toBe(10); expect((await S.api.storeCards('bastion', 'Gamble', 'X'))[0].shelf).toEqual([['NM', 12.5]]);
+  const n = g.fetched.length; await S.api.storeCards('stronghold', 'GAMBLE'); await S.api.storeCards('bastion', 'Gamble', 'x'); expect(g.fetched.length).toBe(n); up = false; await expect(S.api.storeCards('stronghold', 'Opt')).rejects.toThrow(/isn’t answering/); await expect(S.api.storeCards('stronghold', 'Bolt')).rejects.toThrow(/isn’t answering/); expect(g.fetched.length).toBe(n + 1);
+  await expect(S.api.storeCards('evil.example', 'Opt')).rejects.toThrow(/on the list/); expect(g.errors).toHaveLength(1);
 });
 
 it('two runs at once: a price check keeps what a card lookup saved meanwhile, and lost estimates are repaired', async () => {

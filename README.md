@@ -5,6 +5,8 @@ Market stalls for Magic players, built to slot into the Merchant's Corner at Gat
 - **Stalls**: one per member, with its own link, crest, pickup area and pricing (a % of Face to Face, in CAD).
 - **Search**: by name, or `t:goblin mv<=3 cad<5`, plus a full filter menu.
 - **Market search**: one box looks for a card across every open stall.
+- **Shop a decklist**: paste a list and every stall gets searched, by lowest price or fewest stalls. Call dibs on the lot, and put what's missing on your ISO list.
+- **Sell to a store**: what each local store you switch on pays for a card, and what it has on the shelf.
 - **ISO board**: post cards you're after, one at a time or as a pasted list, with a printing, finish, condition or top price if you're picky. You get an alert when one turns up, and sellers can say "I have this".
 - **Dibs**: claimed cards fade out under a "Dibs by Alex" sticker. They run out after 14 days unless the seller holds them longer, clears them or marks them sold.
 - **Decks**: private to you. Cards in them are tagged "In deck" and can't be claimed.
@@ -58,7 +60,9 @@ Set it up under **Authentication > Providers** in Supabase, then add a `VITE_GOO
 - **Face to Face prices.** The store has no public price API, so the worker reads its ordinary product pages one at a time, slowly, and stops when asked to. It could break or be blocked. They run a partner API, which is worth asking about before this gets many users. Until a card is checked, or if the store doesn't list it, you see an estimate from US prices marked `~`.
 - **Conditions.** Face to Face lists near mint and played. LP uses the played price. MP, HP and DMG are 85%, 65% and 40% of it. Change this in `src/market/lib/card.ts` (and its copy next to the worker) and in `market_calc` in the database.
 - **ManaBox** has no way for other apps to read a collection, so updating means uploading a fresh export. That keeps dibs, prices, conditions and the log. Cards you've sold stay off the market even if they're still in the file.
-- **Proxies** marked in ManaBox are never listed, but they do count toward your decks.
+- **Proxies** are listed with a Proxy tag and no market value. The seller sets the price. They count toward decks and never answer an ISO post.
+- **ISO posts come down by themselves** when a seller marks your dibs sold or a trade is done. Anyone can switch that off, and undoing a sale puts the post back.
+- **Local stores** are listed in `src/market/lib/stores.ts` (copied next to the worker). Magic Stronghold publishes what it pays. Bastion Games and House of Cards only show that after a login, so the site links to their buylists and lets people note a price for themselves. It doesn't go around the login. To show those prices, ask the stores or BinderPOS for access.
 
 - **Dibs length** is 14 days. It's set in two places in the migration: the `expires_at` default and `market_set_claims`.
 - **Alerts** show inside the site: a badge, and a message if it's open. They're checked as you use it and every two minutes while a tab is open. There are no emails or phone notifications.

@@ -70,6 +70,7 @@ export function createAppsScript(url: string, send: (body: string) => Promise<st
       return known;
     },
     me: () => ask('me'),
+    saveSettings: (x) => tell('saveSettings', x),
     async saveName() { throw new Error('Names are chosen when you join.'); },
     saveStall: (f) => tell('saveStall', f),
     importItems: (rows, keepSold) => alone('importItems', rows.map(({ binder, kind, ...r }) => r), keepSold),
@@ -95,6 +96,8 @@ export function createAppsScript(url: string, send: (body: string) => Promise<st
     saveTrade: (t) => tell('saveTrade', t),
     answerTrade: (id, yes) => tell('answerTrade', id, yes),
     search: (q) => ask('search', [q]),
+    shop: (names) => ask('shop', [names]),
+    storeCards: (id, name, set) => alone('storeCards', id, name, set || ''),
     board: () => ask('board'),
     saveWants: (l) => tell('saveWants', l),
     deleteWant: (id) => tell('deleteWant', id),

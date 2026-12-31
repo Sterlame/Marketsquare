@@ -4,6 +4,7 @@ import { MapPin, Search } from 'lucide-react';
 import type { Card } from '../lib/card';
 import type { Found } from '../api/types';
 import { Crest } from '../ui/Crest';
+import { Icon } from '../ui/Icons';
 import { CondTag, front, glow, money, printing } from '../ui/bits';
 import { WantSheet } from './Iso';
 
@@ -35,6 +36,7 @@ export function Row() {
   return <div className="gg-wrap">
     <div className="gg-row gg-between" style={{ padding: '30px 0 20px', gap: 18 }}><div><h1 className="gg-title">The market</h1><p className="gg-dim" style={{ marginTop: 6 }}>Browse players' collections, call dibs, and settle up in person.</p></div>{l.data?.row.length ? mine : null}</div>
     <div className="gg-search big"><Search size={21} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search every stall for a card" aria-label="Search every stall for a card" autoComplete="off" autoCapitalize="off" spellCheck={false} /></div>
+    {!find && <div className="gg-row" style={{ margin: '-10px 0 24px' }}><button className="gg-btn" onClick={() => go('/shop')}><Icon name="chest" size={20} />Shop a decklist</button><button className="gg-btn" onClick={() => go('/sell')}><Icon name="scales" size={20} />Sell to a store</button></div>}
     {find ? <Results q={q.trim()} done={() => setQ('')} /> : !l.data ? <Loading error={l.error} retry={l.reload} /> : !l.data.row.length ? <Empty icon="stall" title="No stalls yet" action={mine}>Bring your ManaBox export and be the first one open.</Empty> :
       <div className="gg-stalls">{l.data.row.map((s) => { const c = l.data!.cards.get(s.top[0]); return <button key={s.slug} className="gg-stall" onClick={() => go('/s/' + s.slug)}>
         <Banner id={s.top[0]} art={s.banner} />

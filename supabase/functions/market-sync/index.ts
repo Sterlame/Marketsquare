@@ -4,6 +4,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { compactCard, usdOf, conditionValue } from './card.ts';
 import { fromProduct, fromSearch, productHandle, searchText, type Printing } from './f2f.ts';
+import { askStore, STORES } from './stores.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const UA = { 'User-Agent': 'MarketStalls/1.0', Accept: 'application/json' };
@@ -13,6 +14,8 @@ const reply = (o: unknown, status = 200) => new Response(JSON.stringify(o), { st
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const must = <T>({ data, error }: { data: T; error: any }): T => { if (error) throw new Error(error.message); return data; };
 
+/** Store answers from the last hour, while this worker stays warm. */
+const kept = new Map<string, { at: number; l: unknown }>();
 class StoreBusy extends Error { constructor(public seconds: number, code: number) { super(`Face to Face returned an error (${code}). Prices will pick up again later.`); } }
 async function store(path: string) {
   await wait(700);
@@ -103,6 +106,15 @@ Deno.serve(async (req) => {
         catch (e) { if (!(e instanceof StoreBusy)) throw e; }
       }
       return reply({ nm: Number(p?.nm) || 0, pl: Number(p?.pl) || 0, usd: usdOf(card, finish), rate: Number(s.usd_cad), ...conditionValue(Number(p?.nm) || 0, Number(p?.pl) || 0, usdOf(card, finish), Number(s.usd_cad), 'NM') });
+    }
+    if (b.action === 'store') { // one card at one local store
+      const s = STORES.find((x) => x.id === b.store), name = String(b.name || '').slice(0, 200); if (!s || !name) return reply({ error: 'That store isn’t on the list.' }, 400);
+      const k = `${s.id}|${name}|${b.set_name || ''}`.toLowerCase(), old = kept.get(k); if (old && Date.now() - old.at < 36e5) return reply(old.l);
+      try {
+        const run = askStore(s, name, String(b.set_name || '').slice(0, 100)); let x = run.next();
+        for (let i = 0; !x.done; i++) { if (i) await wait(300); const r = await fetch(x.value, { headers: UA }); if (!r.ok && r.status !== 404) throw new Error(s.id + ' answered ' + r.status); x = run.next(r.ok ? await r.json() : null); }
+        if (kept.size > 500) kept.clear(); kept.set(k, { at: Date.now(), l: x.value }); return reply(x.value);
+      } catch (e) { console.error(e); return reply({ error: `${s.name}’s site isn’t answering right now. Try again in a few minutes.` }, 502); }
     }
     return reply({ error: 'Unknown action.' }, 400);
   } catch (e) {

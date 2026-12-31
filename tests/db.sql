@@ -142,3 +142,25 @@ set request.uid = :'A'; select ok((select x->>'who' = 'Alex' and x->>'unread' = 
 select market_send(:'B', 'Yes'); select ok((select x->>'unread' = '0' from jsonb_array_elements(market_threads()) x), 'answering marks it read');
 set request.uid = :'C'; select ok(jsonb_array_length(market_threads()) = 0 and jsonb_array_length(market_messages_with(:'A')->'list') = 0, 'nobody else can read it');
 set request.uid = :'B'; select market_read_thread(:'A'); select ok((select x->>'unread' = '0' from jsonb_array_elements(market_threads()) x) and jsonb_array_length(market_messages_with(:'A')->'list') = 2, 'both sides see the whole conversation');
+
+-- shopping a list, how many copies an ISO post asks for, and posts coming down by themselves
+reset role; set role authenticated; set request.uid = :'A';
+select market_import('[{"card_id":"20000000-0000-0000-0000-000000000001","name":"Shop Card","set":"TST","set_name":"Test","cn":"7","finish":"normal","cond":"NM","qty":4},{"card_id":"20000000-0000-0000-0000-000000000002","name":"Other Shop Card","set":"TST","cn":"8","finish":"foil","cond":"LP","qty":1}]'::jsonb || (select coalesce(jsonb_agg(jsonb_build_object('card_id', card_id, 'name', name, 'set', set_code, 'set_name', set_name, 'cn', cn, 'rarity', rarity, 'finish', finish, 'cond', src_condition, 'lang', language, 'signed', signed, 'altered', altered, 'misprint', misprint, 'proxy', proxy, 'qty', qty)), '[]') from market_items where qty > 0 and variant = 0), false);
+select ok(jsonb_array_length(market_shop(array['Shop Card', 'other shop card'])) = 0, 'your own cards are left out of your shopping');
+set request.uid = :'B'; select ok(jsonb_array_length(market_shop(array['Shop Card', 'other shop card', '', 'Nope'])) = 2 and market_shop(array['shop card'])->0->>'slug' = 'stall-one' and jsonb_array_length(market_shop(array['shop'])) = 0, 'a list finds whole names only');
+set role anon; set request.uid = ''; select ok(jsonb_array_length(market_shop(array['Shop Card'])) = 1, 'visitors can shop a list too');
+set role authenticated; set request.uid = :'B';
+create function pg_temp.want(n text) returns int language sql as $$ select (select (x->>'qty')::int from jsonb_array_elements(market_board()) x where x->>'name' = n and x->>'mine' = 'true') $$;
+create function pg_temp.buy(n text, q int) returns uuid language sql as $$ select market_dibs(jsonb_build_array(jsonb_build_object('id', it(n), 'qty', q))); select (x->>'id')::uuid from jsonb_array_elements(market_my_claims()) x where x->'card'->>'name' = n and x->>'status' = 'held' limit 1 $$;
+select market_save_wants('[{"name":"Shop Card","qty":3},{"name":"Other Shop Card","finish":"normal"}]'); select ok(pg_temp.want('Shop Card') = 3, 'a post says how many copies');
+create temp table bought as select pg_temp.buy('Shop Card', 2) id; select ok(pg_temp.want('Shop Card') = 3, 'dibs alone leave the post up');
+set request.uid = :'A'; select market_set_claims((select array_agg(id) from bought), 'sold'); set request.uid = :'B'; select ok(pg_temp.want('Shop Card') = 1, 'a sale takes the copies off the post');
+set request.uid = :'A'; select market_set_claims((select array_agg(id) from bought), 'held'); set request.uid = :'B'; select ok(pg_temp.want('Shop Card') = 3, 'undoing the sale puts them back');
+select market_save_wants('[{"name":"Shop Card","qty":2}]'); set request.uid = :'A'; select market_set_claims((select array_agg(id) from bought), 'sold'); set request.uid = :'B'; select ok(pg_temp.want('Shop Card') is null, 'the post goes once they have enough');
+set request.uid = :'A'; select market_set_claims((select array_agg(id) from bought), 'held'); set request.uid = :'B'; select ok(pg_temp.want('Shop Card') = 2, 'and comes back if the sale is undone');
+select market_save_settings(false, array['bastion']); select ok((select not iso_auto and stores = array['bastion'] from market_profiles where user_id = :'B'), 'settings are saved'); select market_save_settings(null, null);
+set request.uid = :'A'; select market_set_claims((select array_agg(id) from bought), 'sold'); set request.uid = :'B'; select ok(pg_temp.want('Shop Card') = 2, 'nothing comes down with the setting off'); select market_save_settings(true);
+select market_save_trade(null, null, 'Someone', '[]', '[{"card_id":"x","name":"Shop Card","set":"tst","cn":"7","finish":"normal","cond":"NM","qty":1,"value":1},{"card_id":"x","name":"Other Shop Card","set":"tst","cn":"8","finish":"foil","cond":"LP","qty":1,"value":1}]', 0, '');
+select ok(pg_temp.want('Shop Card') = 1 and pg_temp.want('Other Shop Card') = 1, 'a trade counts too, and a foil doesn''t settle a non-foil post');
+select market_save_trade(null, :'A', '', '[]', jsonb_build_array(jsonb_build_object('item_id', it('Shop Card'), 'card_id', 'x', 'name', 'Shop Card', 'set', 'tst', 'cn', '7', 'finish', 'normal', 'cond', 'NM', 'qty', 1, 'value', 1)), 0, '');
+set request.uid = :'A'; select market_answer_trade((select id from market_trades where status = 'proposed' and partner_id = :'A' order by created_at desc limit 1), true); set request.uid = :'B'; select ok(pg_temp.want('Shop Card') is null, 'an accepted trade takes the post down');

@@ -16,6 +16,7 @@ Good for trying it out with friends before moving to Supabase. The sheet holds t
 
 - **Forgotten password.** In the sheet, choose **Market Square > Help someone who forgot their password**. It gives you a one-time code to pass on.
 - **Too many people have the code?** **Market Square > New invite code** stops new sign-ups with the old one. Nobody is signed out.
+- **Card details** load while **My stall** is open, and any still missing are picked up every hour.
 - **Prices** are checked by themselves for three minutes every hour, dearest cards first. **My stall > Setup > Check prices now** goes faster while that page is open.
 - **Updating the script.** Paste in the new `Code.gs`, then **Deploy > Manage deployments > Edit > Version: New version**. A new *deployment* would change the address.
 - **Please don't edit the record cells.** They're JSON. To start over, delete the tabs and run `setup` again.

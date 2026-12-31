@@ -121,7 +121,8 @@ it('prices: queue, conditions, store pauses, hourly run', async () => {
   await S.api.importItems(csv([['Gamble', 1], ['Unlisted', 1]]), true); await S.api.syncCards(); expect(await S.api.syncPrices()).toEqual({ done: 2, left: 0 });
   const i = (await S.api.stall('rowan'))!.items, gam = i.find((x) => x.name === 'Gamble')!, un = i.find((x) => x.name === 'Unlisted')!; expect(gam).toMatchObject({ value: 20, checked: true, handle: 'gamble-1-commander-masters-non-foil' }); expect(gam.est).toBeUndefined(); expect(un).toMatchObject({ value: 14, est: true, checked: true });
   await S.api.setCondition(gam.id, 'MP', 1); expect((await S.api.stall('rowan'))!.items.find((x) => x.id === gam.id)!.value).toBe(12.75); const n = g.fetched.length; expect(await S.api.syncPrices()).toEqual({ done: 0, left: 0 }); expect(g.fetched.length).toBe(n);
-  await S.api.importItems(csv([['Gamble', 1], ['Unlisted', 1], ['Newer', 1]]), true); mode = 'busy'; expect((await S.api.syncPrices()).stopped).toMatch(/429/); const m = g.fetched.length; g.call('keepPrices'); expect((await S.api.syncPrices()).stopped).toMatch(/break/); expect(g.fetched.length).toBe(m); mode = 'ok';
+  await S.api.importItems(csv([['Gamble', 1], ['Unlisted', 1], ['Newer', 1]]), true); mode = 'busy'; expect((await S.api.syncPrices()).stopped).toMatch(/429/); const m = g.fetched.length, nw = async () => (await S.api.stall('rowan'))!.items.find((x) => x.name === 'Newer')!; expect((await nw()).value).toBe(0); g.call('keepPrices'); expect((await S.api.syncPrices()).stopped).toMatch(/break/);
+  expect(g.fetched.slice(m).every((u) => u.includes('scryfall'))).toBe(true); expect(await nw()).toMatchObject({ value: 14, est: true }); mode = 'ok'; // the hourly run fills in missing details, and leaves the store alone during a break
   expect(await S.api.quote({ i: gam.card_id } as any, 'normal')).toMatchObject({ nm: 20, pl: 15, rate: 1.4 }); expect(g.errors).toEqual([]);
 });
 

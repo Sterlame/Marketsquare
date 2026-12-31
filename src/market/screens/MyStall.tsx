@@ -13,6 +13,26 @@ type Load = { d: NonNullable<Awaited<ReturnType<ReturnType<typeof useMarket>['ap
 type P = { data: Load; entries: StallEntry[]; decksFor: Record<string, string[]>; reload: () => Promise<void> };
 const TABS = [['dibs', 'Dibs'], ['cards', 'Cards'], ['decks', 'Decks'], ['log', 'Log'], ['setup', 'Setup']] as const;
 
+/** Fetches missing card details while My stall is open, on any tab. A phone may drop a slow answer the sheet still finishes, so it waits and carries on. */
+function useDetails(l: Load | null | undefined, reload: () => Promise<void>) {
+  const { api } = useMarket(), [state, setState] = useState<'' | 'on' | 'failed'>(''), [again, setAgain] = useState(0), busy = useRef(false);
+  const ids = useMemo(() => new Set(l?.d.items.map((i) => i.card_id)), [l]), left = l ? [...ids].filter((i) => !l.cards.has(i)).length : 0;
+  useEffect(() => {
+    if (!left || busy.current) return;
+    let on = true; busy.current = true; setState('on');
+    (async () => {
+      let fails = 0, end: '' | 'failed' = '';
+      while (on) {
+        try { const r = await api.syncCards(); fails = 0; if (!on) return; await reload(); if (!r.left) break; }
+        catch { if (++fails > 4) { end = 'failed'; break; } await new Promise((x) => setTimeout(x, 30000)); if (on) await reload(); }
+      }
+      if (on) { busy.current = false; setState(end); }
+    })();
+    return () => { on = false; busy.current = false; };
+  }, [left > 0, l?.d.stall.imported_at, again]);
+  return { state: left ? state : '', left, total: ids.size, retry: () => setAgain((n) => n + 1) };
+}
+
 export function MyStall({ tab, dibs }: { tab: string; dibs: number }) {
   const { api, user, me, go } = useMarket();
   const l = useLoad(async (): Promise<Load | null> => {
@@ -26,6 +46,7 @@ export function MyStall({ tab, dibs }: { tab: string; dibs: number }) {
   }, [api, user?.id, me.slug]);
   // The badge noticed dibs this page hasn't loaded yet.
   useEffect(() => { if (l.data && dibs !== l.data.claims.filter((k) => k.status === 'held').length) l.reload(); }, [dibs]);
+  const more = useDetails(l.data, l.reload);
   const entries = useMemo(() => (l.data ? toEntries(l.data.d, l.data.cards) : []), [l.data]);
   const decksFor = useMemo(() => (l.data ? allocateDecks(l.data.d.items, l.data.decks).where : {}), [l.data]);
   if (!user) return <NeedLogin>Your stall, your decks and your log are private to your account.</NeedLogin>;
@@ -37,6 +58,8 @@ export function MyStall({ tab, dibs }: { tab: string; dibs: number }) {
     <div className="gg-row" style={{ gap: 14, padding: '24px 0 10px' }}><Crest crest={l.data.d.stall.crest} /><div><h1 className="gg-title" style={{ fontSize: 27 }}>{l.data.d.stall.name}</h1><button className="gg-link gg-dim gg-small" onClick={() => go('/s/' + l.data!.d.stall.slug)}>See it as shoppers do</button></div></div>
     <div className="gg-tabs gg-subtabs" role="navigation" aria-label="My stall">{TABS.map(([k, t]) => <button key={k} className="gg-tab" aria-current={at === k ? 'page' : undefined} onClick={() => go('/mine/' + k)}>{t}{k === 'dibs' && held > 0 && <span className="gg-badge">{held}</span>}</button>)}</div>
     {!l.data.d.stall.open && l.data.d.items.length > 0 && at !== 'setup' && <div className="gg-note gg-row gg-between" style={{ marginTop: 10 }}><span>Your stall is closed. Only you can see it.</span><button className="gg-btn sm" onClick={() => go('/mine/setup')}>Open it</button></div>}
+    {more.state === 'on' && <div className="gg-note" role="status" style={{ marginTop: 10 }}><b className="gg-num">Looking up card details: {(more.total - more.left).toLocaleString('en-CA')} of {more.total.toLocaleString('en-CA')}</b><br />Cards without a price yet are waiting on this. Keep this page open.<progress max={more.total} value={more.total - more.left} aria-label="Card details found" style={{ marginTop: 8 }} /></div>}
+    {more.state === 'failed' && <div className="gg-note err gg-row gg-between" style={{ marginTop: 10 }}><span>{plural(more.left, 'card')} still {more.left === 1 ? 'needs' : 'need'} details, and the lookup stopped answering.</span><button className="gg-btn sm" onClick={more.retry}>Try again</button></div>}
     {at === 'dibs' ? <Dibs {...p} /> : at === 'cards' ? <Cards {...p} /> : at === 'decks' ? <Decks {...p} /> : at === 'log' ? <Log {...p} /> : <Setup {...p} />}
   </div>;
 }
@@ -132,12 +155,10 @@ function Setup({ data, reload }: P) {
   useEffect(() => () => { stop.current = true; }, []);
   const keys = new Set(data.d.items.filter((i) => !i.proxy).map((i) => i.card_id + i.finish)), checked = new Set(data.d.items.filter((i) => !i.proxy && i.checked).map((i) => i.card_id + i.finish));
   const read = async (f?: File) => { setMsg(null); setFile(null); if (!f) return; try { const r = readCollection(await f.text()); if (!r.rows.length) throw new Error('No cards found in that file.'); setFile({ ...r, skip: new Set(r.rows.filter((x) => /list|wish/.test(x.kind)).map((x) => x.binder)) }); } catch (e) { setMsg({ t: errText(e), err: true }); } };
-  const details = async () => { for (let i = 0; i < 400 && !stop.current; i++) { const r = await api.syncCards(); if (!r.left) break; setWork('Looking up card details. Keep this page open.'); } };
   const load = async () => {
     if (!file) return; setWork('Adding your cards'); setMsg(null);
     try {
       const r = await api.importItems(file.rows.filter((x) => !file.skip.has(x.binder)), keep), bad = file.bad; setFile(null);
-      try { await details(); } catch (e) { toast(errText(e)); }
       await reload(); setMsg({ t: `${plural(r.cards, 'card')} on your stall.${r.kept_sold ? ` ${plural(r.kept_sold, 'sold card')} still in the file stayed off the market.` : ''}`, list: bad });
     } catch (e) { setMsg({ t: errText(e), err: true }); }
     setWork('');

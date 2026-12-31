@@ -374,7 +374,22 @@ function scryfall(ids: string[]): Card[] {
   if (r.getResponseCode() !== 200) no('Scryfall is busy. Try again in a minute.');
   return JSON.parse(r.getContentText()).data.map(compactCard);
 }
-const saveCards = (l: Card[], pack?: string) => locked(() => { const db = new Db(); if (l.length) db.packs.put({ id: pack || uid(), at: Date.now(), cards: l }); for (const c of l) db.learn(c.i)[0] = c.u; db.save(); });
+/** One save however many cards there are: opening and saving the sheet is the slow part. */
+const saveCards = (l: Card[], pack?: string) => locked(() => {
+  const db = new Db(), have = new Set(pack ? [] : db.packs.list.flatMap((p) => p.cards.map((c) => c.i))), add = l.filter((c) => !have.has(c.i));
+  for (let i = 0; i < add.length; i += 75) db.packs.put({ id: pack || uid(), at: Date.now(), cards: add.slice(i, i + 75) });
+  for (const c of add) db.learn(c.i)[0] = c.u; db.save();
+});
+/** Look up cards nobody has details for yet, one person's or everyone's. With none missing, refresh the oldest batch. */
+function details(ms: number, owner?: string) {
+  const end = Date.now() + ms, db = new Db(), have = new Set(db.packs.list.flatMap((p) => p.cards.map((c) => c.i)));
+  const need = [...new Set((owner ? [owner] : db.stalls.list.map((s) => s.id)).flatMap((o) => db.items(o).filter((r) => r.qty > 0).map((r) => r.card_id)))].filter((i) => !have.has(i));
+  if (!need.length) { const o = db.packs.list.find((p) => p.at < Date.now() - 45 * DAY); if (o) saveCards(scryfall(o.cards.map((c) => c.i)), o.id); return { done: 0, left: 0 }; }
+  let at = 0; const got: Card[] = [];
+  try { while (at < need.length && Date.now() < end) { if (at) Utilities.sleep(550); got.push(...scryfall(need.slice(at, at + 75))); at += 75; } } catch (e) { if (!got.length) throw e; } // keep what came before a hiccup
+  if (got.length) saveCards(got);
+  return { done: got.length, left: got.length ? Math.max(0, need.length - at) : 0 };
+}
 const savePrices = (l: { p: Printing & { card_id: string }; f: Price | null }[]) => locked(() => {
   const db = new Db(), day = Math.floor(Date.now() / DAY);
   // If a card drops off the store, keep the last price seen.
@@ -408,12 +423,7 @@ function prices(ms: number) {
 }
 const SLOW: Record<string, (me: Person, ...a: any[]) => any> = {
   syncCards(me) {
-    rate(); const end = Date.now() + 20000, db = new Db(), have = new Set(db.packs.list.flatMap((p) => p.cards.map((c) => c.i))), need = [...new Set(db.items(me.id).filter((r) => r.qty > 0).map((r) => r.card_id))].filter((i) => !have.has(i));
-    if (!need.length) { const o = db.packs.list.find((p) => p.at < Date.now() - 45 * DAY); if (o) saveCards(scryfall(o.cards.map((c) => c.i)), o.id); return { done: 0, left: 0 }; }
-    let done = 0, at = 0; const got: Card[] = [];
-    while (at < need.length && Date.now() < end) { if (at) Utilities.sleep(550); const l = scryfall(need.slice(at, at + 75)); at += 75; done += l.length; got.push(...l); }
-    for (let i = 0; i < got.length; i += 75) saveCards(got.slice(i, i + 75));
-    return { done, left: done ? Math.max(0, need.length - at) : 0 };
+    rate(); return details(15000, me.id); // phones give up on an answer after about a minute
   },
   syncPrices: () => prices(20000),
   quote(_me, card_id, f) {
@@ -466,7 +476,7 @@ export function setup() {
   say(`Market Square is ready. Your invite code is ${p.getProperty('INVITE')}. Friends need it once, when they create an account.\n\nNext: Deploy > New deployment > Web app.`);
 }
 /** Runs by itself every hour. Google allows about 90 minutes of this a day. */
-export const keepPrices = () => { try { prices(180000); } catch (e: any) { console.error(e && e.stack); } };
+export const keepPrices = () => { for (const f of [() => details(60000), () => prices(180000)]) try { f(); } catch (e: any) { console.error(e && e.stack); } };
 export const onOpen = () => SpreadsheetApp.getUi().createMenu('Market Square').addItem('Set up', 'setup').addItem('Show invite code', 'showInvite').addItem('New invite code', 'newInvite').addItem('Help someone who forgot their password', 'helpSignIn').addToUi();
 export const showInvite = () => say(`Invite code: ${props().getProperty('INVITE') || 'none, anyone can join'}`);
 export const newInvite = () => { props().setProperty('INVITE', code(6)); showInvite(); };

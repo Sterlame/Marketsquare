@@ -851,11 +851,33 @@ var Market = (() => {
     return JSON.parse(r.getContentText()).data.map(compactCard);
   }
   var saveCards = (l, pack) => locked(() => {
-    const db = new Db();
-    if (l.length) db.packs.put({ id: pack || uid(), at: Date.now(), cards: l });
-    for (const c of l) db.learn(c.i)[0] = c.u;
+    const db = new Db(), have = new Set(pack ? [] : db.packs.list.flatMap((p) => p.cards.map((c) => c.i))), add = l.filter((c) => !have.has(c.i));
+    for (let i = 0; i < add.length; i += 75) db.packs.put({ id: pack || uid(), at: Date.now(), cards: add.slice(i, i + 75) });
+    for (const c of add) db.learn(c.i)[0] = c.u;
     db.save();
   });
+  function details(ms, owner) {
+    const end = Date.now() + ms, db = new Db(), have = new Set(db.packs.list.flatMap((p) => p.cards.map((c) => c.i)));
+    const need = [...new Set((owner ? [owner] : db.stalls.list.map((s) => s.id)).flatMap((o) => db.items(o).filter((r) => r.qty > 0).map((r) => r.card_id)))].filter((i) => !have.has(i));
+    if (!need.length) {
+      const o = db.packs.list.find((p) => p.at < Date.now() - 45 * DAY);
+      if (o) saveCards(scryfall(o.cards.map((c) => c.i)), o.id);
+      return { done: 0, left: 0 };
+    }
+    let at = 0;
+    const got = [];
+    try {
+      while (at < need.length && Date.now() < end) {
+        if (at) Utilities.sleep(550);
+        got.push(...scryfall(need.slice(at, at + 75)));
+        at += 75;
+      }
+    } catch (e) {
+      if (!got.length) throw e;
+    }
+    if (got.length) saveCards(got);
+    return { done: got.length, left: got.length ? Math.max(0, need.length - at) : 0 };
+  }
   var savePrices = (l) => locked(() => {
     const db = new Db(), day = Math.floor(Date.now() / DAY);
     for (const { p, f } of l) {
@@ -914,23 +936,7 @@ var Market = (() => {
   var SLOW = {
     syncCards(me) {
       rate();
-      const end = Date.now() + 2e4, db = new Db(), have = new Set(db.packs.list.flatMap((p) => p.cards.map((c) => c.i))), need = [...new Set(db.items(me.id).filter((r) => r.qty > 0).map((r) => r.card_id))].filter((i) => !have.has(i));
-      if (!need.length) {
-        const o = db.packs.list.find((p) => p.at < Date.now() - 45 * DAY);
-        if (o) saveCards(scryfall(o.cards.map((c) => c.i)), o.id);
-        return { done: 0, left: 0 };
-      }
-      let done = 0, at = 0;
-      const got = [];
-      while (at < need.length && Date.now() < end) {
-        if (at) Utilities.sleep(550);
-        const l = scryfall(need.slice(at, at + 75));
-        at += 75;
-        done += l.length;
-        got.push(...l);
-      }
-      for (let i = 0; i < got.length; i += 75) saveCards(got.slice(i, i + 75));
-      return { done, left: done ? Math.max(0, need.length - at) : 0 };
+      return details(15e3, me.id);
     },
     syncPrices: () => prices(2e4),
     quote(_me, card_id, f) {
@@ -1040,8 +1046,8 @@ var Market = (() => {
 Next: Deploy > New deployment > Web app.`);
   }
   var keepPrices = () => {
-    try {
-      prices(18e4);
+    for (const f of [() => details(6e4), () => prices(18e4)]) try {
+      f();
     } catch (e) {
       console.error(e && e.stack);
     }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquare } from 'lucide-react';
+import { Lock, MessageSquare } from 'lucide-react';
 import type { Claim, Deck, StallForm } from '../api/types';
 import { allocateDecks, deckText, readCollection, readDeck, type ImportRow } from '../lib/files';
 import type { Cond } from '../lib/card';
@@ -60,6 +60,7 @@ export function MyStall({ tab, dibs }: { tab: string; dibs: number }) {
   const at = TABS.some((t) => t[0] === tab) ? tab : l.data.d.items.length ? 'dibs' : 'setup';
   return <div className="gg-wrap">
     <div className="gg-row" style={{ gap: 14, padding: '24px 0 10px' }}><Crest crest={l.data.d.stall.crest} /><div><h1 className="gg-title" style={{ fontSize: 27 }}>{l.data.d.stall.name}</h1><button className="gg-link gg-dim gg-small" onClick={() => go('/s/' + l.data!.d.stall.slug)}>See it as shoppers do</button></div></div>
+    {entries.length > 0 && <p className="gg-num gg-private"><Lock size={15} aria-hidden="true" /><span>Collection value {l.data.d.items.some((i) => i.est && !i.proxy) && 'about '}<b>{cad(l.data.d.items.reduce((t, i) => t + (i.proxy ? 0 : i.value * i.qty), 0))}</b> at Face to Face. <span className="gg-dim">Only you can see this.</span></span></p>}
     <div className="gg-tabs gg-subtabs" role="navigation" aria-label="My stall">{TABS.map(([k, t]) => <button key={k} className="gg-tab" aria-current={at === k ? 'page' : undefined} onClick={() => go('/mine/' + k)}>{t}{k === 'dibs' && held > 0 && <span className="gg-badge">{held}</span>}</button>)}</div>
     {!l.data.d.stall.open && l.data.d.items.length > 0 && at !== 'setup' && <div className="gg-note gg-row gg-between" style={{ marginTop: 10 }}><span>Your stall is closed. Only you can see it.</span><button className="gg-btn sm" onClick={() => go('/mine/setup')}>Open it</button></div>}
     {more.state === 'on' && <div className="gg-note" role="status" style={{ marginTop: 10 }}><b className="gg-num">Looking up card details: {(more.total - more.left).toLocaleString('en-CA')} of {more.total.toLocaleString('en-CA')}</b><br />Cards without a price yet are waiting on this. Keep this page open.<progress max={more.total} value={more.total - more.left} aria-label="Card details found" style={{ marginTop: 8 }} /></div>}
@@ -189,7 +190,7 @@ function Setup({ data, entries, reload }: P) {
   const binders = file ? [...file.rows.reduce((m, r) => m.set(r.binder, (m.get(r.binder) || 0) + r.qty), new Map<string, number>())] : [];
   const link = location.href.split('#')[0] + '#/s/' + s.slug;
   return <div className="gg-narrow">
-    <section className="gg-block gg-stack"><h2>Collection</h2>{s.imported_at ? <p className="gg-num"><b>{plural(data.d.items.reduce((t, i) => t + i.qty, 0), 'card')}</b>, Face to Face value {data.d.items.some((i) => i.est) && 'about '}{money(data.d.items.reduce((t, i) => t + (i.proxy ? 0 : i.value * i.qty), 0))} CAD. Last updated {day(s.imported_at)}.</p> : null}
+    <section className="gg-block gg-stack"><h2>Collection</h2>{s.imported_at ? <p className="gg-num"><b>{plural(data.d.items.reduce((t, i) => t + i.qty, 0), 'card')}</b>. Last updated {day(s.imported_at)}.</p> : null}
       <p>In ManaBox, open Collection, then the menu at the top right, and export as CSV.{s.imported_at && ' Bring a fresh export any time. It updates what changed and keeps your dibs, prices, conditions and log.'}</p>
       {!work && <Field label="ManaBox CSV"><input type="file" accept=".csv,text/*" onChange={(e) => read(e.target.files?.[0])} /></Field>}
       {file && !work && <div className="gg-panel gg-stack"><h3>{plural(file.rows.reduce((t, r) => t + r.qty, 0), 'card')} in this file</h3>

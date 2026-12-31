@@ -15,7 +15,8 @@ create function public.market_crest_ok(c jsonb) returns boolean language sql imm
   select jsonb_typeof(c) = 'object' and coalesce(c->>'shape' in ('cape','shield','pennant','round','hex'), false)
     and coalesce(c->>'pattern' in ('plain','halves','stripe','sash','chevron','quarters','cross','border'), false)
     and coalesce(c->>'a' ~ '^#[0-9a-f]{6}$' and c->>'b' ~ '^#[0-9a-f]{6}$' and c->>'ink' ~ '^#[0-9a-f]{6}$', false)
-    and coalesce(c->>'icon' ~ '^[a-z-]{2,20}$' or c->>'icon' ~ '^=.{1,2}$', false) and octet_length(c::text) < 300 $$;
+    and coalesce(c->>'icon' ~ '^[a-z-]{2,20}$' or c->>'icon' ~ '^=.{1,2}$', false)
+    and coalesce(c->>'size', '100') ~ '^([5-9][0-9]|1[0-4][0-9]|150)$' and octet_length(c::text) < 300 $$;
 
 create table public.market_stalls (
   id uuid primary key default gen_random_uuid(),

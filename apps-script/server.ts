@@ -254,9 +254,9 @@ const WRITE: Record<string, Fn> = {
   saveStall(db, me, f) {
     const s = { name: text(f.name, 60), slug: text(f.slug, 60).toLowerCase(), blurb: text(f.blurb, 200), area: text(f.area, 60), pct: Math.round(Number(f.pct)), open: !!f.open }, c = f.crest || {};
     if (s.name.length < 2 || s.name.length > 40 || !/^[a-z0-9](-?[a-z0-9]){1,39}$/.test(s.slug) || !(s.pct >= 1 && s.pct <= 200)) no('Check the stall details. Names need 2 to 40 characters, and the address can only use letters, numbers and single dashes.');
-    if (!['cape', 'shield', 'pennant', 'round', 'hex'].includes(c.shape) || !['plain', 'halves', 'stripe', 'sash', 'chevron', 'quarters', 'cross', 'border'].includes(c.pattern) || ![c.a, c.b, c.ink].every((x) => /^#[0-9a-f]{6}$/.test(x)) || !/^([a-z-]{2,20}|=.{1,2})$/u.test(c.icon)) no('Check the stall details. That crest can’t be used.');
+    if (!['cape', 'shield', 'pennant', 'round', 'hex'].includes(c.shape) || !['plain', 'halves', 'stripe', 'sash', 'chevron', 'quarters', 'cross', 'border'].includes(c.pattern) || ![c.a, c.b, c.ink].every((x) => /^#[0-9a-f]{6}$/.test(x)) || !/^([a-z-]{2,20}|=.{1,2})$/u.test(c.icon) || (c.size != null && !(Number.isInteger(c.size) && c.size >= 50 && c.size <= 150))) no('Check the stall details. That crest can’t be used.');
     if (db.stalls.list.some((x) => x.id !== me.id && x.slug === s.slug)) no('That stall address is taken. Try another.');
-    db.stalls.put({ id: me.id, ...s, crest: { shape: c.shape, pattern: c.pattern, a: c.a, b: c.b, ink: c.ink, icon: c.icon }, banner: f.banner === undefined ? db.stalls.get(me.id)?.banner ?? null : art(f.banner), imported_at: db.stalls.get(me.id)?.imported_at ?? null });
+    db.stalls.put({ id: me.id, ...s, crest: { shape: c.shape, pattern: c.pattern, a: c.a, b: c.b, ink: c.ink, icon: c.icon, size: c.size ?? undefined }, banner: f.banner === undefined ? db.stalls.get(me.id)?.banner ?? null : art(f.banner), imported_at: db.stalls.get(me.id)?.imported_at ?? null });
   },
   importItems(db, me, rows, keepSold) {
     const s = stallOf(db, me), key = (r: any) => [r.card_id, r.finish, r.src, r.lang, +!!r.signed, +!!r.altered, +!!r.misprint, +(!!r.proxy !== !!r.flip)].join('|'), inc = new Map<string, any>();

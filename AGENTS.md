@@ -70,7 +70,8 @@ The icons in `ui/Icons.tsx` are engraved brass, one metal with cut lines, chosen
 - Proxies are listed with a tag that follows them into dibs, trades and logs. They never get a market value and never answer an ISO post. The seller's own tag (`flip` in the sheet, `proxy_tag` in SQL) beats the import file's.
 - Trade lines carry `face`, the market value worked out by the backend, so a value typed by hand is visible to both sides.
 - Messages go through functions only. There's a limit of 80 in 10 minutes and no blocking yet: add that before opening the market beyond people who know each other.
-- Crests are drawn from a fixed set of parts, never uploaded. `market_crest_ok` in SQL and `Crest.tsx` list the same shapes and patterns.
+- Crests are drawn from a fixed set of parts, never uploaded. `market_crest_ok` in SQL and `Crest.tsx` list the same shapes and patterns. `icon` can be `none`, and `size` (50 to 150) scales it.
+- A collection's total value is for its owner only. It's added up in the browser on My stall, and no function returns it. Keep it off the stall page, even for the owner, so that page matches what shoppers see.
 - `stores.ts` exists twice too, for the same reason. `askStore` is a generator that yields addresses and gets answers, because Apps Script can't wait on promises and Deno can't do without them. Keep its pauses and page limits: these are small shops.
 - Buy prices come only from pages a store shows to everyone. Don't call BinderPOS's private buylist endpoints.
 - `settle` in `server.ts`, `market_settle` in SQL and `settle` in `demo.ts` take copies off ISO posts after a sale or trade. The sale keeps what it took down (`iso` / `settled`) so an undo can put it back. Trades can't be undone, so they don't.

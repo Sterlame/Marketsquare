@@ -197,3 +197,10 @@ describe.runIf(process.env.REAL_CSV && existsSync(process.env.REAL_CSV!))('a rea
     for (const s of g.sheets.values()) console.log(s.name, s.getLastRow() - 1, 'rows', s.getLastColumn(), 'columns', Math.round(JSON.stringify(s.g).length / 1024), 'KB'); expect(g.errors).toEqual([]);
   }, 60000);
 });
+
+it('a crest can have a bigger or smaller emblem, or none', async () => {
+  const { g, at, invite } = world(), S = at(), f = { name: 'Rowan', slug: 'rowan', blurb: '', area: '', pct: 100, open: true }; await S.auth.join('Rowan', 'correct horse', invite); g.errors.length = 0;
+  await S.api.saveStall({ ...f, crest: { ...crest, icon: 'none' } }); expect((await S.api.stall('rowan'))!.stall.crest.icon).toBe('none');
+  await S.api.saveStall({ ...f, crest: { ...crest, size: 140 } }); expect((await S.api.stall('rowan'))!.stall.crest.size).toBe(140); await S.api.saveStall({ ...f, crest }); expect((await S.api.stall('rowan'))!.stall.crest.size).toBeUndefined();
+  for (const size of [49, 151, 99.5, '90', {}]) await expect(S.api.saveStall({ ...f, crest: { ...crest, size } as any })).rejects.toThrow(/crest can’t be used/);
+});

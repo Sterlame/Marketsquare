@@ -14,10 +14,10 @@ const as = (sub: string | null) => {
 };
 const id = (n: number) => `00000000-0000-0000-0000-00000000000${n}`, ok = (t: string) => console.log('ok   ' + t);
 const S = as(id(1)), A = as(id(2)), anon = as(null);
-assert.deepEqual(await S.me(), { name: null, slug: null });
+{ const m = await S.me(); assert(m.name === null && m.slug === null); }
 await S.saveName('Rowan'); await A.saveName('Alex'); await assert.rejects(A.saveName('rowan'), /already uses/);
 await S.saveStall({ name: "Rowan's Stall", slug: 'rowan', blurb: '', area: 'Riverside', crest: { shape: 'cape', pattern: 'halves', a: '#b3451a', b: '#8f3410', ink: '#ffffff', icon: '=S' }, pct: 80, open: true });
-assert.deepEqual(await S.me(), { name: 'Rowan', slug: 'rowan' }); ok('accounts and stalls');
+{ const m = await S.me(); assert(m.name === 'Rowan' && m.slug === 'rowan'); }; ok('accounts and stalls');
 const real = process.env.REAL_CSV || '';
 const rows = existsSync(real) ? readCollection(readFileSync(real, 'utf8')).rows : readCollection('Name,Set code,Set name,Collector number,Foil,Quantity,Scryfall ID,Condition,Language\n' + ['Smothering Tithe', 'Gamble', 'Land Tax'].map((n, i) => `${n},CMM,Commander Masters,${i + 1},normal,2,10000000-0000-0000-0000-00000000000${i},near_mint,en`).join('\n')).rows;
 let t = Date.now(); const r = await S.importItems(rows, true); ok(`import over the API: ${r.cards} cards in ${Date.now() - t} ms`);
@@ -45,3 +45,5 @@ let al = await A.alerts(); assert(al.length >= 1 && al.every((x) => x.unseen && 
 const w = (await S.board()).find((x) => x.name === 'Smothering Tithe')!; assert(w.have! >= 1 && w.who === 'Alex'); await S.have(w.id); assert((await S.board()).find((x) => x.id === w.id)!.told); assert.equal((await A.alerts()).filter((x) => x.kind === 'have')[0].who, 'Rowan');
 await S.deleteWant(w.id); assert((await anon.board()).some((x) => x.id === w.id), "can't delete someone else's post"); await A.deleteWant(w.id); assert(!(await anon.board()).some((x) => x.id === w.id));
 const found = await anon.search('smothering'); assert(found.length >= 1 && found[0].crest.shape === 'cape'); ok('market search, ISO posts, alerts and "I have this"');
+await A.saveWants([{ name: spare.name, qty: 2 }]); assert.equal((await A.board()).find((x) => x.mine)!.qty, 2); assert((await A.shop([spare.name.toLowerCase(), 'Nope'])).some((x) => x.id === spare.id && x.slug === 'rowan')); assert.deepEqual(await S.shop([spare.name]), []);
+assert.equal((await A.me()).iso_auto, true); await A.saveSettings({ stores: ['stronghold'] }); await A.saveSettings({ iso_auto: false }); { const m = await A.me(); assert(m.iso_auto === false && m.stores!.join() === 'stronghold'); } ok('shopping a list, copies wanted, and settings');

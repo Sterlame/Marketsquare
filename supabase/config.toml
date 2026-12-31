@@ -1,0 +1,3 @@
+# The function checks the caller itself, so it also works with the newer non-JWT keys and the price timer.
+[functions.market-sync]
+verify_jwt = false

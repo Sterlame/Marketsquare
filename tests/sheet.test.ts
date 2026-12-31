@@ -116,6 +116,15 @@ describe('the sheet backend', () => {
   it('one person’s fault doesn’t leak details', async () => { const r = JSON.parse(await g.post(JSON.stringify({ calls: [{ m: 'stall', a: [null] }, { m: 'row' }] }))).res; expect(r[1].ok).toBe(1); });
 });
 
+it('two runs at once: a price check keeps what a card lookup saved meanwhile, and lost estimates are repaired', async () => {
+  let during: (() => void) | null = null; const { g, at, invite } = world((u, o) => { if (u.includes('facetoface')) during?.(); return web(u, o); }), S = at(); mode = 'ok';
+  await S.auth.join('Rowan', 'correct horse', invite); await S.api.saveStall({ name: 'Rowan', slug: 'rowan', blurb: '', area: '', crest, pct: 100, open: true }); await S.api.importItems(csv([['Unlisted', 1], ['Other', 1]]), true); await S.api.syncCards();
+  const id = csv([['Unlisted', 1], ['Other', 1]])[1].card_id, value = async () => (await S.api.stall('rowan'))!.items.find((x) => x.card_id === id)!.value, tab = g.sheets.get('Prices')!;
+  const poke = (u: number[]) => { const r = tab.g.find((x) => x?.[0] === '~' + id[0])!, d = JSON.parse(String(r[2]).slice(1)); d.c[id][0] = u; r[2] = '~' + JSON.stringify(d); g.props.set('REV', String(Math.random())); };
+  during = () => { during = null; poke([50, 0, 0]); }; await S.api.syncPrices(); expect(await value()).toBe(70);
+  poke(0 as any); expect(await value()).toBe(0); g.call('keepPrices'); expect(await value()).toBe(14); expect(g.errors).toEqual([]);
+});
+
 it('prices: queue, conditions, store pauses, hourly run', async () => {
   mode = 'ok'; const { g, at, invite } = world(), S = at(); await S.auth.join('Rowan', 'correct horse', invite); await S.api.saveStall({ name: 'Rowan', slug: 'rowan', blurb: '', area: '', crest, pct: 100, open: true });
   await S.api.importItems(csv([['Gamble', 1], ['Unlisted', 1]]), true); await S.api.syncCards(); expect(await S.api.syncPrices()).toEqual({ done: 2, left: 0 });

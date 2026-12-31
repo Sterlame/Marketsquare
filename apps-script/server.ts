@@ -106,7 +106,8 @@ class Db {
 }
 const bump = () => props().setProperty('REV', uid(10));
 const book = () => SpreadsheetApp.getActive() || SpreadsheetApp.openById(props().getProperty('SHEET'));
-const locked = <T>(f: () => T): T => { const l = LockService.getScriptLock(); if (!l.tryLock(25000)) no('The market is busy. Try again in a moment.'); try { return f(); } finally { l.releaseLock(); } };
+/** The flush at the start matters: Google hands a run its own earlier reads again until then, and saving from those would wipe out what other runs saved. */
+const locked = <T>(f: () => T): T => { const l = LockService.getScriptLock(); if (!l.tryLock(25000)) no('The market is busy. Try again in a moment.'); try { SpreadsheetApp.flush(); return f(); } finally { l.releaseLock(); } };
 
 // ---------- accounts ----------
 // The browser stretches the password (PBKDF2) before sending it, so the real one never reaches this script or the sheet.
@@ -378,11 +379,12 @@ function scryfall(ids: string[]): Card[] {
 const saveCards = (l: Card[], pack?: string) => locked(() => {
   const db = new Db(), have = new Set(pack ? [] : db.packs.list.flatMap((p) => p.cards.map((c) => c.i))), add = l.filter((c) => !have.has(c.i));
   for (let i = 0; i < add.length; i += 75) db.packs.put({ id: pack || uid(), at: Date.now(), cards: add.slice(i, i + 75) });
-  for (const c of add) db.learn(c.i)[0] = c.u; db.save();
+  for (const c of l) db.learn(c.i)[0] = c.u; db.save();
 });
 /** Look up cards nobody has details for yet, one person's or everyone's. With none missing, refresh the oldest batch. */
 function details(ms: number, owner?: string) {
   const end = Date.now() + ms, db = new Db(), have = new Set(db.packs.list.flatMap((p) => p.cards.map((c) => c.i)));
+  const lost = db.packs.list.flatMap((p) => p.cards).filter((c) => !db.known(c.i)?.[0]); if (lost.length) saveCards(lost); // details without the prices that came with them
   const need = [...new Set((owner ? [owner] : db.stalls.list.map((s) => s.id)).flatMap((o) => db.items(o).filter((r) => r.qty > 0).map((r) => r.card_id)))].filter((i) => !have.has(i));
   if (!need.length) { const o = db.packs.list.find((p) => p.at < Date.now() - 45 * DAY); if (o) saveCards(scryfall(o.cards.map((c) => c.i)), o.id); return { done: 0, left: 0 }; }
   let at = 0; const got: Card[] = [];

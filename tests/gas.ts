@@ -10,6 +10,8 @@ const cell = (v: any) => {
   return v.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
 };
 class Sheet {
+  /** What this run has already read. Google keeps it until a flush, so other runs' saves stay out of sight. */
+  seen: any[][] | null = null;
   g: any[][] = []; rows = 1000; cols = 26; reads = 0; writes = 0;
   constructor(public name: string) {}
   getLastRow() { for (let i = this.g.length; i > 0; i--) if (this.g[i - 1]?.some((v) => v !== '' && v != null)) return i; return 0; }
@@ -19,9 +21,9 @@ class Sheet {
   getRange(r: number, c: number, h: number, w: number) {
     if (r < 1 || c < 1 || h < 1 || w < 1 || r + h - 1 > this.rows || c + w - 1 > this.cols) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
     return {
-      getValues: () => { this.reads++; return Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => this.g[r - 1 + i]?.[c - 1 + j] ?? '')); },
-      setValues: (v: any[][]) => { if (v.length !== h || v.some((x) => x.length !== w)) throw new Error('The number of columns in the data does not match the number of columns in the range.'); this.writes++; v.forEach((x, i) => { const row = (this.g[r - 1 + i] = this.g[r - 1 + i] || []); x.forEach((y, j) => { row[c - 1 + j] = cell(y); }); }); },
-      clearContent: () => { for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) if (this.g[r - 1 + i]) this.g[r - 1 + i][c - 1 + j] = ''; },
+      getValues: () => { this.reads++; this.seen = this.seen || structuredClone(this.g); return Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => this.seen![r - 1 + i]?.[c - 1 + j] ?? '')); },
+      setValues: (v: any[][]) => { if (v.length !== h || v.some((x) => x.length !== w)) throw new Error('The number of columns in the data does not match the number of columns in the range.'); this.writes++; v.forEach((x, i) => { const row = (this.g[r - 1 + i] = this.g[r - 1 + i] || []); x.forEach((y, j) => { row[c - 1 + j] = cell(y); }); if (this.seen) this.seen[r - 1 + i] = [...row]; }); },
+      clearContent: () => { for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) for (const t of [this.g, this.seen]) if (t?.[r - 1 + i]) t[r - 1 + i][c - 1 + j] = ''; },
     };
   }
 }
@@ -29,8 +31,9 @@ export function fakeGoogle(code: string, web: (url: string, o: any) => { code: n
   const sheets = new Map<string, Sheet>(), p = new Map<string, string>(), cache = new Map<string, string>(), said: string[] = [], triggers: string[] = [], fetched: string[] = []; let answer = '', held = false; const errors: any[] = [];
   const book = { getId: () => 'sheet-id', getSheetByName: (n: string) => sheets.get(n) || null, insertSheet: (n: string) => { const s = new Sheet(n); sheets.set(n, s); return s; } };
   const ui = { Button: { OK: 'ok' }, alert: (t: string) => said.push(t), prompt: () => ({ getSelectedButton: () => 'ok', getResponseText: () => answer }) };
+  const forget = () => sheets.forEach((s) => { s.seen = null; });
   const ctx: any = { console: { log() {}, error: (...a: any[]) => errors.push(a) },
-    SpreadsheetApp: { getActive: () => book, openById: () => book, flush() {}, getUi: () => ui },
+    SpreadsheetApp: { getActive: () => book, openById: () => book, flush: forget, getUi: () => ui },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => p.get(k) ?? null, setProperty: (k: string, v: string) => { if (typeof v !== 'string' || v.length > 9000) throw new Error('bad property'); p.set(k, v); }, deleteProperty: (k: string) => p.delete(k) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (held) throw new Error('lock taken twice in one run'); return (held = true); }, releaseLock: () => { held = false; } }) },
     CacheService: { getScriptCache: () => ({ get: (k: string) => cache.get(k) ?? null, put: (k: string, v: string) => cache.set(k, v) }) },
@@ -39,5 +42,5 @@ export function fakeGoogle(code: string, web: (url: string, o: any) => { code: n
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: (t: string) => ({ setMimeType: () => t }) },
     ScriptApp: { getProjectTriggers: () => triggers.map((t) => ({ getHandlerFunction: () => t })), newTrigger: (t: string) => ({ timeBased: () => ({ everyHours: () => ({ create: () => triggers.push(t) }) }) }) } };
   vm.createContext(ctx); vm.runInContext(code, ctx);
-  return { sheets, props: p, cache, said, triggers, fetched, errors, call: (f: string) => ctx[f](), prompt: (t: string) => { answer = t; }, post: async (body: string): Promise<string> => ctx.doPost({ postData: { contents: body } }) };
+  return { sheets, props: p, cache, said, triggers, fetched, errors, call: (f: string) => { forget(); return ctx[f](); }, prompt: (t: string) => { answer = t; }, post: async (body: string): Promise<string> => { forget(); return ctx.doPost({ postData: { contents: body } }); } };
 }

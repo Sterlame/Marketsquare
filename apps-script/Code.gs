@@ -346,6 +346,7 @@ var Market = (() => {
     const l = LockService.getScriptLock();
     if (!l.tryLock(25e3)) no("The market is busy. Try again in a moment.");
     try {
+      SpreadsheetApp.flush();
       return f();
     } finally {
       l.releaseLock();
@@ -853,11 +854,16 @@ var Market = (() => {
   var saveCards = (l, pack) => locked(() => {
     const db = new Db(), have = new Set(pack ? [] : db.packs.list.flatMap((p) => p.cards.map((c) => c.i))), add = l.filter((c) => !have.has(c.i));
     for (let i = 0; i < add.length; i += 75) db.packs.put({ id: pack || uid(), at: Date.now(), cards: add.slice(i, i + 75) });
-    for (const c of add) db.learn(c.i)[0] = c.u;
+    for (const c of l) db.learn(c.i)[0] = c.u;
     db.save();
   });
   function details(ms, owner) {
     const end = Date.now() + ms, db = new Db(), have = new Set(db.packs.list.flatMap((p) => p.cards.map((c) => c.i)));
+    const lost = db.packs.list.flatMap((p) => p.cards).filter((c) => {
+      var _a;
+      return !((_a = db.known(c.i)) == null ? void 0 : _a[0]);
+    });
+    if (lost.length) saveCards(lost);
     const need = [...new Set((owner ? [owner] : db.stalls.list.map((s) => s.id)).flatMap((o) => db.items(o).filter((r) => r.qty > 0).map((r) => r.card_id)))].filter((i) => !have.has(i));
     if (!need.length) {
       const o = db.packs.list.find((p) => p.at < Date.now() - 45 * DAY);

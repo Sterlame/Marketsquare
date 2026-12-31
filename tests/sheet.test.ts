@@ -2,7 +2,8 @@
 import { existsSync, readFileSync } from 'fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 // @ts-ignore
-import { code } from '../apps-script/build.mjs';
+import { code, loader } from '../apps-script/build.mjs';
+import { createHash } from 'crypto';
 import { createAppsScript } from '../src/market/api/appsScript';
 import { allocateDecks, readCollection, readDeck } from '../src/market/lib/files';
 import { fakeGoogle } from './gas';
@@ -22,6 +23,12 @@ const web = (u: string, o: any) => {
 const world = (w = web) => { const g = fakeGoogle(code, w), at = (post = g.post) => createAppsScript('x', post); g.call('setup'); return { g, at, invite: g.props.get('INVITE')! }; };
 
 it('Code.gs is up to date', () => expect(readFileSync('apps-script/Code.gs', 'utf8')).toBe(code));
+
+it('the loader runs the pinned script, and nothing else', async () => {
+  const sum = createHash('sha256').update(code).digest('hex'), from = (body: string) => fakeGoogle(loader('abc123', sum), (u) => (u.includes('githubusercontent') ? { code: 200, body } : { code: 404 }));
+  const g = from(code), S = createAppsScript('x', g.post); g.call('setup'); await S.auth.join('Rowan', 'correct horse', g.props.get('INVITE')!); expect((await S.api.me()).name).toBe('Rowan');
+  expect(g.fetched).toEqual(['https://raw.githubusercontent.com/Sterlame/Marketsquare/abc123/apps-script/Code.gs']); expect(() => from(code + ' ').call('setup')).toThrow(/fingerprint/);
+});
 
 describe('the sheet backend', () => {
   const { g, at, invite } = world(), S = at(), A = at(), anon = at();

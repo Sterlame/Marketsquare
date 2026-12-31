@@ -34,8 +34,8 @@ export function fakeGoogle(code: string, web: (url: string, o: any) => { code: n
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => p.get(k) ?? null, setProperty: (k: string, v: string) => { if (typeof v !== 'string' || v.length > 9000) throw new Error('bad property'); p.set(k, v); }, deleteProperty: (k: string) => p.delete(k) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (held) throw new Error('lock taken twice in one run'); return (held = true); }, releaseLock: () => { held = false; } }) },
     CacheService: { getScriptCache: () => ({ get: (k: string) => cache.get(k) ?? null, put: (k: string, v: string) => cache.set(k, v) }) },
-    Utilities: { DigestAlgorithm: { SHA_256: 1 }, sleep() {}, getUuid: () => randomUUID(), computeDigest: (_: any, s: string) => signed(createHash('sha256').update(s).digest()), computeHmacSha256Signature: (v: string, k: string) => signed(createHmac('sha256', k).update(v).digest()) },
-    UrlFetchApp: { fetch: (u: string, o: any) => { fetched.push(u); const r = web(u, o); return { getResponseCode: () => r.code, getContentText: () => JSON.stringify(r.body ?? ''), getHeaders: () => r.headers || {} }; } },
+    Utilities: { Charset: { UTF_8: 1 }, DigestAlgorithm: { SHA_256: 1 }, sleep() {}, getUuid: () => randomUUID(), computeDigest: (_: any, s: string) => signed(createHash('sha256').update(s).digest()), computeHmacSha256Signature: (v: string, k: string) => signed(createHmac('sha256', k).update(v).digest()) },
+    UrlFetchApp: { fetch: (u: string, o: any) => { fetched.push(u); const r = web(u, o); return { getResponseCode: () => r.code, getContentText: () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body ?? '')), getHeaders: () => r.headers || {} }; } },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: (t: string) => ({ setMimeType: () => t }) },
     ScriptApp: { getProjectTriggers: () => triggers.map((t) => ({ getHandlerFunction: () => t })), newTrigger: (t: string) => ({ timeBased: () => ({ everyHours: () => ({ create: () => triggers.push(t) }) }) }) } };
   vm.createContext(ctx); vm.runInContext(code, ctx);

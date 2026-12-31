@@ -1,3 +1,4 @@
+/** @OnlyCurrentDoc */
 // Market Square, Google Sheet backend. Made by `npm run build:script` from apps-script/server.ts. Setup steps are in apps-script/README.md.
 "use strict";
 var Market = (() => {

@@ -4,7 +4,8 @@ Good for trying it out with friends before moving to Supabase. The sheet holds t
 
 1. **Make the sheet.** Create a blank Google Sheet and call it Market Square.
 2. **Add the script.** In the sheet, open **Extensions > Apps Script**. Delete what's there, paste in all of [`Code.gs`](Code.gs), and save.
-3. **Run setup.** Pick `setup` in the menu beside **Debug**, then press **Run**. Google asks for permission to edit the sheet, look things up on the web, and run on a timer. It will also say the app isn't verified, because it's your own script: choose **Advanced**, then **Go to (project name)**.
+   Can't paste a file that long? `npm run build:loader` prints a short script that fetches this one from the latest commit and checks its fingerprint before running it. To update it later, print it again and replace `COMMIT` and `SUM`.
+3. **Run setup.** Pick `setup` in the menu beside **Debug**, then press **Run**. Google asks for permission to edit this one sheet, look things up on the web, and run on a timer. It will also say the app isn't verified, because it's your own script: choose **Advanced**, then **Go to (project name)**.
 4. **Publish it.** Choose **Deploy > New deployment**, then the gear and **Web app**. Set **Execute as** to **Me** and **Who has access** to **Anyone**. Press **Deploy** and copy the address ending in `/exec`.
 5. **Connect the site.** In GitHub, under **Settings > Secrets and variables > Actions > Variables**, add `VITE_APPS_SCRIPT_URL` with that address, then run the **Deploy** workflow again. The address is fine to be public.
 6. **Invite people.** Reload the sheet and choose **Market Square > Show invite code**. This link fills the code in for them:

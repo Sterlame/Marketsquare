@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview:file": "vite build --mode single",
     "build:script": "node apps-script/build.mjs",
+    "build:loader": "node apps-script/build.mjs loader",
     "test": "vitest run",
     "test:db": "bash tests/db.sh",
     "test:api": "bash tests/api.sh"

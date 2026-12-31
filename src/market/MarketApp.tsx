@@ -51,7 +51,7 @@ export function MarketApp({ api, user, path, navigate, onSignIn, theme = 'dark' 
   const needName = user && me && !me.name && tab !== '/';
   return <MarketCtx.Provider value={ctx}><div className={'gg-market ' + theme}>
     <nav className="gg-nav" aria-label="Market"><div className="gg-wrap gg-tabs">{TABS.map(([to, t, I]) => { const n = to === '/mine' ? todo.sell : to === '/iso' ? todo.iso : to === '/trades' ? todo.trade : 0; return <button key={to} className="gg-tab" aria-current={tab === to ? 'page' : undefined} onClick={() => go(to)}><Icon name={I} />{t}{n > 0 && <span className="gg-badge">{n}</span>}</button>; })}</div></nav>
-    <main>{!me ? <div style={{ minHeight: '60vh' }} /> : needName ? <NameForm /> : tab === '/iso' ? <Iso /> : tab === '/dibs' ? <MyDibs /> : tab === '/mine' ? <MyStall tab={p[1] || ''} /> : tab === '/trades' ? <Trades rest={p.slice(1)} /> : p[0] === 's' && p[1] ? <Guard><Stall key={p[1]} slug={p[1]} card={p[2]} /></Guard> : <Row />}</main>
+    <main>{!me ? <div style={{ minHeight: '60vh' }} /> : needName ? <NameForm /> : tab === '/iso' ? <Iso /> : tab === '/dibs' ? <MyDibs /> : tab === '/mine' ? <MyStall tab={p[1] || ''} dibs={todo.sell} /> : tab === '/trades' ? <Trades rest={p.slice(1)} /> : p[0] === 's' && p[1] ? <Guard><Stall key={p[1]} slug={p[1]} card={p[2]} /></Guard> : <Row />}</main>
     <div ref={pop} className="gg-toast" {...({ popover: 'manual' } as any)}>{msg && <div role="status">{msg}</div>}</div>
   </div></MarketCtx.Provider>;
 }

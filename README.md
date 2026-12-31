@@ -15,6 +15,10 @@ With no backend configured, the site runs as a sample market in the browser: `np
 
 ## Go live
 
+There are two ways to run it. For a playgroup trial, use a **Google Sheet**: follow [apps-script/README.md](apps-script/README.md). For the real thing, use **Supabase**, below. The site picks Supabase if both are set.
+
+### With Supabase
+
 You need a free [Supabase](https://supabase.com) project and this repo on GitHub.
 
 1. **Database.** In Supabase, open **SQL Editor**, paste all of `supabase/migrations/20261231000000_market.sql`, and run it once.
@@ -61,7 +65,7 @@ Set it up under **Authentication > Providers** in Supabase, then add a `VITE_GOO
 
 ## Tests
 
-`npm test` covers the logic. `npm run test:db` and `npm run test:api` run the database rules and the client against a real local Postgres.
+`npm test` covers the logic, and drives the Google Sheet backend through the real client on a stand-in sheet. After changing `apps-script/server.ts`, run `npm run build:script`. `npm run test:db` and `npm run test:api` run the database rules and the client against a real local Postgres.
 
 Moving this into the main site? Start with [AGENTS.md](AGENTS.md).
 

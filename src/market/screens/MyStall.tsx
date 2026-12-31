@@ -13,7 +13,7 @@ type Load = { d: NonNullable<Awaited<ReturnType<ReturnType<typeof useMarket>['ap
 type P = { data: Load; entries: StallEntry[]; decksFor: Record<string, string[]>; reload: () => Promise<void> };
 const TABS = [['dibs', 'Dibs'], ['cards', 'Cards'], ['decks', 'Decks'], ['log', 'Log'], ['setup', 'Setup']] as const;
 
-export function MyStall({ tab }: { tab: string }) {
+export function MyStall({ tab, dibs }: { tab: string; dibs: number }) {
   const { api, user, me, go } = useMarket();
   const l = useLoad(async (): Promise<Load | null> => {
     if (!user || !me.slug) return null;
@@ -24,6 +24,8 @@ export function MyStall({ tab }: { tab: string }) {
     if (d.items.some((i) => (i.in_deck || 0) !== (a[i.id] || 0))) { await api.saveInDeck(a); d.items.forEach((i) => { i.in_deck = a[i.id] || 0; }); }
     return { d, decks, claims: claims.filter((k) => k.role === 'seller'), cards: await api.cards(d.items.map((i) => i.card_id)) };
   }, [api, user?.id, me.slug]);
+  // The badge noticed dibs this page hasn't loaded yet.
+  useEffect(() => { if (l.data && dibs !== l.data.claims.filter((k) => k.status === 'held').length) l.reload(); }, [dibs]);
   const entries = useMemo(() => (l.data ? toEntries(l.data.d, l.data.cards) : []), [l.data]);
   const decksFor = useMemo(() => (l.data ? allocateDecks(l.data.d.items, l.data.decks).where : {}), [l.data]);
   if (!user) return <NeedLogin>Your stall, your decks and your log are private to your account.</NeedLogin>;

@@ -2,6 +2,9 @@
 
 For the developer or coding agent joining this to Gathering Grounds (built with Lovable: React, TypeScript and, presumably, Supabase. Check that first).
 
+
+> **Two backends.** The owner is trialling this on a Google Sheet (`apps-script/`, `src/market/api/appsScript.ts`) until Gathering Grounds' own Supabase is available. Both implement `MarketApi`, so the screens don't care which is behind them. For the merge, use the Supabase one and leave `apps-script/`, `ScriptSignIn.tsx` and `appsScript.ts` behind. If a rule changes in one backend, change it in the other: `server.ts` mirrors the `market_*` functions in the migration.
+
 ## What moves and what doesn't
 
 | Path | Move it? |

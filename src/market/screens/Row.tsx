@@ -4,7 +4,7 @@ import { MapPin, Search } from 'lucide-react';
 import type { Card } from '../lib/card';
 import type { Found } from '../api/types';
 import { Crest } from '../ui/Crest';
-import { CondTag, front, money, printing } from '../ui/bits';
+import { CondTag, front, glow, money, printing } from '../ui/bits';
 import { WantSheet } from './Iso';
 
 const last = { get: () => { try { return sessionStorage.getItem('gg-find') || ''; } catch { return ''; } }, set: (q: string) => { try { sessionStorage.setItem('gg-find', q); } catch { /* private mode */ } } };
@@ -20,7 +20,7 @@ function Results({ q, done }: { q: string; done: () => void }) {
   return <>
     <div className="gg-meta"><span className="gg-dim" aria-live="polite">{r.l.length ? stalls ? `Available at ${plural(stalls, 'stall')}` : 'All claimed or in decks right now' : ''}</span>{r.l.length > 0 && <button className="gg-btn sm" onClick={() => (user ? setIso(true) : signIn())}>Post an ISO</button>}</div>
     {!r.l.length ? <Empty icon="spyglass" title={`Nobody has “${r.q}” right now`} action={post}>Post an ISO and you'll get an alert when one turns up.</Empty> :
-      <div className="gg-grid">{r.l.map((f) => { const ok = free(f), why = f.dibs_by && !ok ? `Dibs by ${f.dibs_by}` : ''; return <button key={f.id} data-r={f.rarity} className={'gg-slot find' + (why ? ' gone' : '')} onClick={() => go(`/s/${f.slug}/${f.id}`)}><Art id={f.card_id} name={f.name} />{why && <span className="gg-dibs">{why}</span>}
+      <div className="gg-grid">{r.l.map((f) => { const ok = free(f), why = f.dibs_by && !ok ? `Dibs by ${f.dibs_by}` : ''; return <button key={f.id} data-r={glow(f)} className={'gg-slot find' + (why ? ' gone' : '')} onClick={() => go(`/s/${f.slug}/${f.id}`)}><Art id={f.card_id} name={f.name} />{why && <span className="gg-dibs">{why}</span>}
         <span className="nm">{front(f.name)}</span><span className="mt"><span>{printing(f)}</span><CondTag c={f.cond} />{!!f.in_deck && <span className="gg-tag deck">In deck</span>}</span>
         <span className="ft">{f.price || f.override != null ? <span className="gg-price gg-num">{f.est && f.override == null && '~'}{money(f.price)}</span> : <span className="gg-dim">Ask</span>}</span><span className="by"><Crest crest={f.crest} size={20} /><span>{f.mine ? 'Your stall' : f.stall}{f.area && !f.mine && `, ${f.area}`}</span></span></button>; })}</div>}
     {iso && <WantSheet start={{ name: r.l[0] && r.l.every((f) => f.name === r.l![0].name) ? r.l[0].name : q }} close={() => setIso(false)} saved={() => { done(); go('/iso'); }} />}

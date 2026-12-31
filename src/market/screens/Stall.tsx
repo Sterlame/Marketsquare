@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, MapPin, Plus } from 'lucide-react';
-import { cad, front, Art, Banner, COND, CondTag, Empty, Field, Loading, Mana, Rules, Sheet, Stepper, day, errText, money, plural, printing, useBusy, useLoad, useMarket } from '../ui/bits';
+import { cad, front, glow, Art, Banner, COND, CondTag, Empty, Field, Loading, Mana, Rules, Sheet, Stepper, day, errText, money, plural, printing, useBusy, useLoad, useMarket } from '../ui/bits';
 import { Crest } from '../ui/Crest';
 import { CardBrowser, toEntries, type StallEntry } from '../ui/CardBrowser';
 
@@ -13,7 +13,7 @@ const state = (e: StallEntry) => (e.r.qty > 1 ? `${e.free} of ${e.r.qty} left` :
 type SlotProps = { e: StallEntry; open: () => void; children?: React.ReactNode };
 export function Slot({ e, open, children }: SlotProps) {
   const gone = e.taken > 0 && !e.free;
-  return <article data-r={e.r.rarity} className={'gg-slot' + (gone ? ' gone' : '')}>
+  return <article data-r={glow(e.r)} className={'gg-slot' + (gone ? ' gone' : '')}>
     <button className="gg-art" onClick={open} aria-label={`${e.c.n}, details`}><Art id={e.r.card_id} card={e.c.t ? e.c : undefined} name={e.c.n} /></button>
     {gone && <span className="gg-dibs">{whoText(e)}</span>}
     <div className="nm">{front(e.c.n)}</div>
@@ -23,7 +23,7 @@ export function Slot({ e, open, children }: SlotProps) {
 }
 export function ListRow({ e, open, children }: SlotProps) {
   const gone = e.taken > 0 && !e.free;
-  return <div data-r={e.r.rarity} className={'gg-lrow' + (gone ? ' gone' : '')}><Art id={e.r.card_id} name={e.c.n} tiny />
+  return <div data-r={glow(e.r)} className={'gg-lrow' + (gone ? ' gone' : '')}><Art id={e.r.card_id} name={e.c.n} tiny />
     <div style={{ minWidth: 0 }}><button className="gg-link" onClick={open}>{front(e.c.n)}</button><div className="gg-dim gg-small gg-row" style={{ gap: 7 }}><span>{printing(e.r)}</span><CondTag c={e.r.cond} />{e.used > 0 && <span className="gg-tag deck">In deck</span>}{gone ? <b>{whoText(e)}</b> : e.r.qty > 1 && <span>{state(e)}</span>}</div></div>
     <span className="ty gg-dim gg-small">{e.c.t} <Mana s={e.c.m} /></span><Price e={e} /><span>{children}</span></div>;
 }
@@ -31,7 +31,7 @@ export function ListRow({ e, open, children }: SlotProps) {
 export function CardFacts({ e, own, children }: { e: StallEntry; own?: boolean; children?: React.ReactNode }) {
   const { c, r } = e, two = !!c.b;
   const facts: [string, string | false | undefined][] = [['Set', `${c.sn} (${printing(r)})`], ['Condition', COND[r.cond]], ['Language', r.lang.toUpperCase()], ['Rarity', c.r && c.r[0].toUpperCase() + c.r.slice(1)], ['Artist', c.a], ['Copies', r.qty > 1 ? `${r.qty}, ${e.free} available` : e.free ? '1, available' : '1'], ['Dibs', whoText(e).replace('Dibs by ', '')], ['Extras', [r.signed && 'Signed', r.altered && 'Altered', r.misprint && 'Misprint', r.proxy && 'Proxy', c.g && 'Game changer', c.rl && 'Reserved list'].filter(Boolean).join(', ')], ['Added', own && r.added && day(r.added)]];
-  return <div className="gg-detail" data-r={r.rarity}>
+  return <div className="gg-detail" data-r={glow(r)}>
     <div className={'pics' + (two ? ' two' : '')}><Art id={r.card_id} card={c} />{two && <Art id={r.card_id} card={c} back />}</div>
     <div className="gg-stack">
       <div><span style={{ fontSize: 28 }}><Price e={e} /></span><div className="gg-dim gg-small">{r.override != null ? 'Price set by the seller. ' : ''}{r.value > 0 ? r.est ? `Worth about ${cad(r.value)}, estimated from US prices until Face to Face has one. ` : `Face to Face value for ${COND[r.cond].toLowerCase()}: ${cad(r.value)}. ` : 'No market price found. '}<a href={f2fUrl(e)} target="_blank" rel="noopener noreferrer">See it at Face to Face</a></div></div>

@@ -1,8 +1,8 @@
 body{margin:0;background:#2a241b}
-.host-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 16px 5px;color:#fff6de;background:#2a241b}
+.host-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px 7px;color:#fff6de;background:#2a241b}
 @media(min-width:760px){.host-top{padding-inline:max(28px,calc((100% - 1320px)/2 + 28px))}}
-.host-name{display:flex;align-items:center;gap:11px;font:700 24px/1.1 'Almendra',Georgia,serif;color:inherit;text-decoration:none;color:#ffb347;text-shadow:0 1px 0 #000}
-.host-name::before{content:'';width:20px;height:24px;background:linear-gradient(90deg,#a5361f 50%,#7c2413 50%);clip-path:polygon(0 0,100% 0,100% 78%,50% 100%,0 78%)}
+.host-name{display:block;flex:none}.host-name img{display:block;height:54px;width:auto}
+@media(min-width:760px){.host-name img{height:66px}}
 .host-top button{min-height:40px;padding:4px 15px;border:1px solid #7d6d55;border-radius:4px;background:none;color:inherit;font:600 15px 'Hanken Grotesk Variable',sans-serif;cursor:pointer}
 .host-foot{padding:24px 16px 34px;color:#d5c7a8;font:450 13.5px/1.5 'Hanken Grotesk Variable',sans-serif;text-align:center;border-top:1px solid #4a4033}
 .host-demo{display:flex;gap:9px;align-items:center;justify-content:center;flex-wrap:wrap;background:#1f1a13;color:#fff6de;font:500 14.5px 'Hanken Grotesk Variable',sans-serif;padding:6px 12px;border-bottom:1px solid #4a4033}

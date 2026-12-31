@@ -212,7 +212,7 @@ button.gg-cell{cursor:pointer}button.gg-cell:hover{background:var(--raised)}.gg-
 @media(min-width:760px){.gg-dlg{border-radius:0}}.gg-dlg{border-color:var(--brass)}.gg-dlg .h h2{font-size:24px}
 .gg-cell{background:color-mix(in srgb,var(--bg) 82%,#000);box-shadow:0 0 0 1px var(--line-2),inset 0 0 12px rgba(0,0,0,.45)}.gg-market.parchment .gg-cell{background:var(--raised);box-shadow:0 0 0 1px var(--line-2)}
 .gg-dibs{background:#ffec8f;font-family:var(--display);font-size:17.5px;line-height:1.1}
-/* rarity: silver, gold, mythic orange. Commons stay plain. */
+/* rarity glow, for cards worth GLOW_FROM or more (ui/bits.tsx). Commons stay plain. */
 [data-r]{--q:var(--common)}[data-r=uncommon]{--q:var(--uncommon)}[data-r=rare]{--q:var(--rare)}[data-r=mythic]{--q:var(--mythic)}[data-r=special],[data-r=bonus]{--q:var(--special)}
 .gg-slot[data-r]>.gg-art{box-shadow:0 0 0 2px var(--q),0 0 15px 1px color-mix(in srgb,var(--q) 62%,transparent)}
 .gg-detail[data-r] .pics>.gg-art{box-shadow:0 0 0 2px var(--q),0 0 26px 2px color-mix(in srgb,var(--q) 55%,transparent)}.gg-lrow[data-r]>.gg-art{box-shadow:0 0 0 1.5px var(--q)}

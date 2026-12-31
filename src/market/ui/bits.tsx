@@ -19,6 +19,9 @@ export const COND: Record<Cond, string> = { NM: 'Near mint', LP: 'Light played',
 export const CONDS = Object.keys(COND) as Cond[];
 /** Double-faced cards go by their front in lists; the full name is on the detail page. */
 export const front = (n: string) => n.split(' // ')[0];
+/** Cards worth at least this much (Face to Face value in CAD, for their condition) get the rarity glow. A seller's own price doesn't count. */
+export const GLOW_FROM = 25;
+export const glow = (r: { rarity: string; value: number; proxy?: boolean }) => (r.value >= GLOW_FROM && !r.proxy ? r.rarity : undefined);
 export const printing = (r: { set: string; cn: string; finish: Finish }) => [r.set.toUpperCase() + ' ' + r.cn, FIN[r.finish]].filter(Boolean).join(', ');
 export const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
 

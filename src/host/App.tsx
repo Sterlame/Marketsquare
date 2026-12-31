@@ -7,6 +7,7 @@ import { SignIn } from './SignIn';
 import { ScriptSignIn } from './ScriptSignIn';
 import { SCRIPT_URL } from './config';
 import './host.css';
+import logo from './logo.svg';
 
 const url = import.meta.env.VITE_SUPABASE_URL, key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const db: SupabaseClient | null = url && key ? createClient(url, key) : null;
@@ -28,7 +29,7 @@ export function App() {
   const onSignIn = useCallback(() => { if (live) setSigning('in'); else { demo.uid = 'mira'; setUser({ id: 'mira' }); } }, [demo]);
   return <>
     {!live && <div className="host-demo"><span>Sample market. You are</span><select aria-label="View as" value={user?.id || ''} onChange={(e) => as(e.target.value || null)}><option value="">a visitor</option>{DEMO_USERS.map((u) => <option key={u.id} value={u.id}>{u.name}, {u.label}</option>)}</select></div>}
-    <header className="host-top"><a href="#/" className="host-name" onClick={() => setSigning(false)}>Market Square</a>{live && user !== undefined && (user ? <button onClick={() => (db ? db.auth.signOut() : sheet!.auth.signOut())}>Sign out</button> : <button onClick={() => setSigning('in')}>Sign in</button>)}</header>
+    <header className="host-top"><a href="#/" className="host-name" onClick={() => setSigning(false)}><img src={logo} alt="Market Square" width="215" height="54" /></a>{live && user !== undefined && (user ? <button onClick={() => (db ? db.auth.signOut() : sheet!.auth.signOut())}>Sign out</button> : <button onClick={() => setSigning('in')}>Sign in</button>)}</header>
     {user === undefined ? null : signing && db ? <SignIn db={db} mode={signing} done={() => setSigning(false)} /> : signing && sheet ? <ScriptSignIn auth={sheet.auth} invite={invite} done={() => setSigning(false)} /> : <MarketApp api={api} user={user} path={path} navigate={navigate} onSignIn={onSignIn} />}
     <footer className="host-foot">Card data and images from Scryfall. Prices from Face to Face Games. Unofficial fan content, not approved or endorsed by Wizards of the Coast.</footer>
   </>;

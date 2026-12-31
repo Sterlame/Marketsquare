@@ -51,7 +51,7 @@ Use a catch-all route such as `/merchants-corner/*` (TanStack Router: `merchants
 
 All CSS is under `.gg-market` with `gg-` class names. Colours, fonts and edges are variables at the top of `market.css`, with a `parchment` set for light pages. Override them there rather than in components. Set `--gg-bottom` to the height of the site's fixed bottom nav on phones, so the basket bar sits above it.
 
-The look, as chosen by the owner: worn stone browns, forged thin edges with brass corners, quest-log lettering, dark red buttons, and a glow on each card in Magic's rarity colours (`--uncommon`, `--rare`, `--mythic`, `--special`; commons stay plain). Keep prices in the plain font so digits are never misread. Don't recolour or cover card images: Scryfall asks for that. Avoid pixel fonts and chunky bevels, which the owner turned down.
+The look, as chosen by the owner: worn stone browns, forged thin edges with brass corners, quest-log lettering, dark red buttons, and a glow on each card in Magic's rarity colours (`--uncommon`, `--rare`, `--mythic`, `--special`; commons stay plain), only on cards worth `GLOW_FROM` ($25 CAD) or more at Face to Face. The logo is `src/host/logo.svg` (awning over the name), with `icon.svg` as its small square version; the lettering is Almendra turned into outlines. Keep prices in the plain font so digits are never misread. Don't recolour or cover card images: Scryfall asks for that. Avoid pixel fonts and chunky bevels, which the owner turned down.
 
 The small brass icons in `ui/Icons.tsx` are original drawings made to sit beside Gathering Grounds' own icon set. If you have the site's artwork, return those images from `Icon` instead; the names are `cart`, `spyglass`, `seal`, `chest`, `scales` and `lantern`.
 

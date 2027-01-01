@@ -31,6 +31,7 @@ select ok(jsonb_array_length(market_stall('stall-one')->'items') = 4 and (select
 select ok((select x->>'price' from jsonb_array_elements(market_stall('stall-one')->'items') x where x->>'name' = 'Rhystic Study') = '80.00', 'price is the stall % of Face to Face');
 select ok((select x->>'price' || (x->>'est') from jsonb_array_elements(market_stall('stall-one')->'items') x where x->>'name' = 'Opt') = '10.96true', 'missing price becomes a marked estimate');
 select ok(fails($$select market_dibs('[{"id":"10000000-0000-0000-0000-000000000001","qty":1}]')$$, '%permission denied%') and jsonb_array_length(market_row()) = 1, 'dibs need a login');
+select ok((select jsonb_array_length(x->'top') > 0 and jsonb_array_length(x->'top') = jsonb_array_length(x->'items') from jsonb_array_elements(market_row()) x limit 1), 'each card on the home page comes with its listing');
 reset role; set role authenticated;
 
 set request.uid = :'B';

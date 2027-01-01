@@ -186,7 +186,8 @@ const found = (db: Db, r: Item, s: Stall, me: Person | null) => ({ ...out(db, r,
 const READ: Record<string, { open?: boolean; talk?: boolean; run: (db: Db, me: Person | null, ...a: any[]) => any }> = {
   row: { open: true, run: (db) => db.stalls.list.filter((s) => s.open).map((s) => {
     const l = db.items(s.id).filter(shown);
-    return { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, banner: s.banner || undefined, owner: db.people.get(s.id)!.name, cards: l.reduce((t, r) => t + r.qty, 0), top: l.filter((r) => free(db, r)).map((r) => [db.priced(r, s).value, r.card_id] as const).sort((a, b) => b[0] - a[0]).slice(0, 4).map((x) => x[1]) };
+    const seen = new Set<string>(), best = l.filter((r) => free(db, r)).map((r) => [db.priced(r, s).value, r] as const).sort((a, b) => b[0] - a[0]).map((x) => x[1]).filter((r) => !seen.has(r.card_id) && seen.add(r.card_id)).slice(0, 30);
+    return { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, banner: s.banner || undefined, owner: db.people.get(s.id)!.name, cards: l.reduce((t, r) => t + r.qty, 0), top: best.map((r) => r.card_id), items: best.map((r) => r.id) };
   }).sort((a, b) => b.cards - a.cards) },
   stall: { open: true, run: (db, me, slug: string) => {
     const s = db.stalls.list.find((x) => x.slug === String(slug).toLowerCase()), own = !!s && s.id === me?.id;

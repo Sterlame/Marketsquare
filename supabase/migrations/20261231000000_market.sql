@@ -287,9 +287,10 @@ end $$;
 create function public.market_row() returns jsonb language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_agg(x order by (x->>'cards')::int desc), '[]') from (
     select jsonb_build_object('slug', s.slug, 'name', s.name, 'blurb', s.blurb, 'area', s.area, 'crest', s.crest, 'owner', p.display_name, 'pct', s.price_pct, 'banner', s.banner,
-      'cards', (select coalesce(sum(i.qty), 0) from public.market_items i where i.owner_id = s.owner_id and not i.hidden),
-      'top', (select coalesce(jsonb_agg(t.card_id), '[]') from (select v.card_id from public.market_priced v where v.owner_id = s.owner_id and v.qty > 0 and not v.hidden and v.qty > v.in_deck + v.held order by v.value desc nulls last limit 4) t)) x
-    from public.market_stalls s join public.market_profiles p on p.user_id = s.owner_id
+      'cards', (select coalesce(sum(i.qty), 0) from public.market_items i where i.owner_id = s.owner_id and not i.hidden), 'top', b.top, 'items', b.items) x
+    from public.market_stalls s join public.market_profiles p on p.user_id = s.owner_id cross join lateral (
+      select coalesce(jsonb_agg(t.card_id order by t.value desc nulls last, t.id), '[]') as top, coalesce(jsonb_agg(t.id order by t.value desc nulls last, t.id), '[]') as items from (
+        select * from (select distinct on (v.card_id) v.card_id, v.id, v.value from public.market_priced v where v.owner_id = s.owner_id and v.qty > 0 and not v.hidden and v.qty > v.in_deck + v.held order by v.card_id, v.value desc nulls last, v.id) d order by d.value desc nulls last, d.id limit 30) t) b
     where s.is_open and public.market_can_sell(s.owner_id)) q $$;
 
 create function public.market_stall(p_slug text) returns jsonb language plpgsql stable security definer set search_path = '' as $$

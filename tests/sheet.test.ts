@@ -212,3 +212,8 @@ it('a crest can have a bigger or smaller emblem, or none', async () => {
   await S.api.saveStall({ ...f, crest: { ...crest, size: 140 } }); expect((await S.api.stall('rowan'))!.stall.crest.size).toBe(140); await S.api.saveStall({ ...f, crest }); expect((await S.api.stall('rowan'))!.stall.crest.size).toBeUndefined();
   for (const size of [49, 151, 99.5, '90', {}]) await expect(S.api.saveStall({ ...f, crest: { ...crest, size } as any })).rejects.toThrow(/crest can’t be used/);
 });
+
+it('the home page gets each stall’s dearest free cards, one per printing, and each opens its own listing', async () => {
+  const { at, invite } = world(), S = at(), anon = at(); await S.auth.join('Rowan', 'correct horse', invite); await S.api.saveStall({ name: 'Rowan', slug: 'rowan', blurb: '', area: '', crest, pct: 100, open: true }); await S.api.importItems(csv([['Gamble', 2], ['Land Tax', 1], ['Other', 1]]), true);
+  const s = (await anon.api.row())[0], d = (await anon.api.stall('rowan'))!; expect(s.top.length).toBe(3); expect(new Set(s.top).size).toBe(3); expect(s.items!.map((id) => d.items.find((i) => i.id === id)!.card_id)).toEqual(s.top);
+});

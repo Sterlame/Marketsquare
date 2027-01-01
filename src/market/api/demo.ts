@@ -97,7 +97,7 @@ export function createDemoApi(current: () => string | null): MarketApi {
     },
     async seenAlerts() { alerts.forEach((a) => seen.add(a.id)); },
     async artFor(l) { try { return await scryfall.artFor(l); } catch { return new Map([...cards.values()].map((c) => [normName(c.n), c.i])); } },
-    row: async () => Object.entries(stalls).filter(([, s]) => s.open).map(([o, s]) => { const l = items.filter((r) => r.owner === o && r.qty > 0 && !r.hidden).map(priced); return { banner: s.banner, slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, owner: names[o], cards: l.reduce((t, r) => t + r.qty, 0), top: l.filter((r) => r.qty > (r.in_deck || 0) + (r.held || 0)).sort((a, b) => b.value - a.value).slice(0, 4).map((r) => r.card_id) }; }).sort((a, b) => b.cards - a.cards),
+    row: async () => Object.entries(stalls).filter(([, s]) => s.open).map(([o, s]) => { const l = items.filter((r) => r.owner === o && r.qty > 0 && !r.hidden).map(priced), best = l.filter((r, i) => r.qty > (r.in_deck || 0) + (r.held || 0) && l.findIndex((x) => x.card_id === r.card_id) === i).sort((a, b) => b.value - a.value).slice(0, 30); return { banner: s.banner, slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, owner: names[o], cards: l.reduce((t, r) => t + r.qty, 0), top: best.map((r) => r.card_id), items: best.map((r) => r.id) }; }).sort((a, b) => b.cards - a.cards),
     async stall(slug) {
       const e = Object.entries(stalls).find(([, s]) => s.slug === slug); if (!e) return null;
       const [o, s] = e, own = o === current(); if (!own && !s.open) return null;

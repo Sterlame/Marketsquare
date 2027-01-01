@@ -612,7 +612,8 @@ var Market = (() => {
   var READ = {
     row: { open: true, run: (db) => db.stalls.list.filter((s) => s.open).map((s) => {
       const l = db.items(s.id).filter(shown);
-      return { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, banner: s.banner || void 0, owner: db.people.get(s.id).name, cards: l.reduce((t, r) => t + r.qty, 0), top: l.filter((r) => free(db, r)).map((r) => [db.priced(r, s).value, r.card_id]).sort((a, b) => b[0] - a[0]).slice(0, 4).map((x) => x[1]) };
+      const seen = /* @__PURE__ */ new Set(), best = l.filter((r) => free(db, r)).map((r) => [db.priced(r, s).value, r]).sort((a, b) => b[0] - a[0]).map((x) => x[1]).filter((r) => !seen.has(r.card_id) && seen.add(r.card_id)).slice(0, 30);
+      return { slug: s.slug, name: s.name, blurb: s.blurb, area: s.area, crest: s.crest, pct: s.pct, banner: s.banner || void 0, owner: db.people.get(s.id).name, cards: l.reduce((t, r) => t + r.qty, 0), top: best.map((r) => r.card_id), items: best.map((r) => r.id) };
     }).sort((a, b) => b.cards - a.cards) },
     stall: { open: true, run: (db, me, slug2) => {
       const s = db.stalls.list.find((x) => x.slug === String(slug2).toLowerCase()), own = !!s && s.id === (me == null ? void 0 : me.id);

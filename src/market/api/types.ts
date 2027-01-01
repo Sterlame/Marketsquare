@@ -6,7 +6,7 @@ import type { StoreCard, Stock, StockWant } from '../lib/stores';
 /** Card art behind a stall's name. y is how far down the art to look, 0 to 100. The artist is always named beside it. */
 export interface BannerArt { id: string; name: string; artist: string; y: number }
 export interface StallInfo { slug: string; name: string; blurb: string; area: string; crest: CrestSpec; pct: number; open: boolean; owner: string; owner_id: string; mine: boolean; imported_at: string | null; banner?: BannerArt | null }
-export interface StallCard { slug: string; name: string; blurb: string; area: string; crest: CrestSpec; pct: number; owner: string; cards: number; top: string[]; banner?: BannerArt | null }
+export interface StallCard { slug: string; name: string; blurb: string; area: string; crest: CrestSpec; pct: number; owner: string; cards: number; /** Dearest free cards, one per printing, up to 30: card ids, and the listing behind each. */ top: string[]; items?: string[]; banner?: BannerArt | null }
 export interface Item {
   id: string; card_id: string; name: string; set: string; set_name: string; cn: string; rarity: string; finish: Finish; cond: Cond; lang: string;
   signed?: boolean; altered?: boolean; misprint?: boolean; hidden?: boolean;

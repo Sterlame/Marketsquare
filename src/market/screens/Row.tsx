@@ -1,8 +1,8 @@
 import { Art, Banner, Empty, Loading, plural, useLoad, useMarket } from '../ui/bits';
 import { useEffect, useRef, useState } from 'react';
-import { MapPin, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MapPin, Search } from 'lucide-react';
 import type { Card } from '../lib/card';
-import type { Found } from '../api/types';
+import type { Found, StallCard } from '../api/types';
 import { Crest } from '../ui/Crest';
 import { Icon } from '../ui/Icons';
 import { CondTag, front, glow, money, printing } from '../ui/bits';
@@ -28,6 +28,21 @@ function Results({ q, done }: { q: string; done: () => void }) {
   </>;
 }
 
+/** How far along each stall's cards you were, so coming back from a card doesn't start you over. */
+const spots = new Map<string, number>();
+/** A stall's best cards in a line: swipe on a phone, arrows with a mouse. */
+function Strip({ s, cards }: { s: StallCard; cards: Map<string, Card> }) {
+  const { go } = useMarket(), box = useRef<HTMLDivElement>(null), [at, setAt] = useState({ l: false, r: false });
+  const look = () => { const b = box.current; if (b) { spots.set(s.slug, b.scrollLeft); setAt({ l: b.scrollLeft > 4, r: b.scrollLeft < b.scrollWidth - b.clientWidth - 4 }); } };
+  useEffect(() => { const b = box.current; if (!b) return; b.scrollLeft = spots.get(s.slug) || 0; look(); const o = new ResizeObserver(look); o.observe(b); return () => o.disconnect(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const move = (d: number) => box.current?.scrollBy({ left: d * box.current.clientWidth * 0.8, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  if (!s.top.length) return null;
+  return <div className="gg-strip"><div className="in" ref={box} onScroll={look} role="group" aria-label={`Cards at ${s.name}`}>
+      {s.top.map((id, i) => <button key={id} aria-label={front(cards.get(id)?.n || 'Card')} onClick={() => go('/s/' + s.slug + (s.items?.[i] ? '/' + s.items[i] : ''))}><Art id={id} card={cards.get(id)} /></button>)}
+      {s.cards > s.top.length && <button className="all" onClick={() => go('/s/' + s.slug)}>See all {plural(s.cards, 'card')}</button>}</div>
+    {at.l && <button className="go" aria-label="Back" onClick={() => move(-1)}><ChevronLeft /></button>}{at.r && <button className="go r" aria-label="More cards" onClick={() => move(1)}><ChevronRight /></button>}</div>;
+}
+
 export function Row() {
   const { api, go, me, user, signIn } = useMarket(), [q, setQ] = useState(last.get), find = q.trim().length > 1;
   useEffect(() => last.set(q), [q]);
@@ -38,10 +53,9 @@ export function Row() {
     <div className="gg-search big"><Search size={21} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search every stall for a card" aria-label="Search every stall for a card" autoComplete="off" autoCapitalize="off" spellCheck={false} /></div>
     {!find && <div className="gg-row" style={{ margin: '-10px 0 24px' }}><button className="gg-btn" onClick={() => go('/shop')}><Icon name="chest" size={20} />Shop a decklist</button><button className="gg-btn" onClick={() => go('/sell')}><Icon name="scales" size={20} />Sell to a store</button></div>}
     {find ? <Results q={q.trim()} done={() => setQ('')} /> : !l.data ? <Loading error={l.error} retry={l.reload} /> : !l.data.row.length ? <Empty icon="stall" title="No stalls yet" action={mine}>Bring your ManaBox export and be the first one open.</Empty> :
-      <div className="gg-stalls">{l.data.row.map((s) => { const c = l.data!.cards.get(s.top[0]); return <button key={s.slug} className="gg-stall" onClick={() => go('/s/' + s.slug)}>
+      <div className="gg-stalls">{l.data.row.map((s) => { const c = l.data!.cards.get(s.top[0]); return <article key={s.slug} className="gg-stall"><button className="gg-stall-in" onClick={() => go('/s/' + s.slug)}>
         <Banner id={s.top[0]} art={s.banner} />
         <div className="bd"><Crest crest={s.crest} /><div><h2>{s.name}</h2><div className="gg-dim gg-small gg-num">{plural(s.cards, 'card')}, {s.pct === 100 ? 'Face to Face price' : `${s.pct}% of Face to Face`}</div>{s.area && <div className="gg-dim gg-small gg-place"><MapPin size={14} aria-hidden="true" />{s.area}</div>}</div><div className="bl">{s.blurb && <p>{s.blurb}</p>}<div className="gg-credit" style={{ marginTop: 6 }}>Kept by {s.owner}.{(s.banner?.artist || (!s.banner && c?.a)) && ` Banner art by ${s.banner?.artist || c!.a}.`}</div></div></div>
-        <div className="gg-strip">{[0, 1, 2, 3].map((i) => <span key={i}>{s.top[i] && <Art id={s.top[i]} card={l.data!.cards.get(s.top[i])} />}</span>)}</div>
-      </button>; })}</div>}
+      </button><Strip s={s} cards={l.data!.cards} /></article>; })}</div>}
   </div>;
 }
